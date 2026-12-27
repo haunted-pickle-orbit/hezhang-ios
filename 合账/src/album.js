@@ -138,10 +138,13 @@ function feedback(s){
     s.skipped?s.skipped+' 行不完整':'',s.cacheHint].filter(Boolean)
 }
 function donePhotos(s){
-  const lines=feedback(s)
+  const lines=feedback(s).filter(t=>t!==s.balanceInfo)
   s.files=[]
   if(s.added||s.updated?.size){screen='list';reset();render();window.scrollTo(0,0)}
-  const summary='<div class="pack">'+icon('Check')+lines.map(t=>'<b>'+e(t)+'</b>').join('')+'</div>'
+  const balances=s.updated?.size||s.balanceSkipped
+  const summary=(balances?'<div class="walletTotal"><small>当前余额合计 · 估算</small><strong>'+cash(Accounts.report(book).sum)+'</strong></div>'+
+    '<p class="receiptNote">'+[s.updated.size?'已更新 '+s.updated.size+' 个账户':'',s.balanceSkipped?'已跳过 '+s.balanceSkipped+' 条较早或重复的余额':''].filter(Boolean).join('，')+'</p>':'')+
+    (lines.length?'<div class="pack resultNotes">'+(balances?'':icon('Check'))+lines.map(t=>'<b>'+e(t)+'</b>').join('')+'</div>':'')
   sheet('导入结果',summary+updatedBalances(s)+btn('close','完成','primary full')+
     (s.bad.length?btn('photoRetry','重新选图','link full'):''))
 }
@@ -162,6 +165,9 @@ async function routePhotos(s){
   const plan=Accounts.plan(nextBills,s.balances)
   const result=Accounts.apply(nextBills,plan.auto)
   const next=result.book
+  // 选中已经导过的图时，结果里仍列出对应账户的当前余额，不拿旧截图覆盖它。
+  const pendingRows=new Set(plan.review)
+  s.kept=new Set(s.balances.filter(r=>r.funding&&!pendingRows.has(r)).map(r=>r.funding))
   s.balances=plan.review
   s.balanceSkipped=plan.skipped+result.skipped+result.duplicate
   s.updated=new Set(result.updates.map(r=>r.funding))
@@ -185,11 +191,12 @@ async function routePhotos(s){
   nextPhotoReview(s)
 }
 function updatedBalances(s){
-  if(!s.updated?.size)return ''
-  const rows=Accounts.report(book).list.filter(r=>s.updated.has(r.funding))
+  if(!s.updated?.size&&!s.kept?.size)return ''
+  const rows=Accounts.report(book).list.filter(r=>s.updated.has(r.funding)||s.kept?.has(r.funding))
+  if(!rows.length)return ''
   return '<div class="balanceResult">'+rows.map(r=>{
-    const color=Accounts.common.indexOf(r.funding)
-    return '<div><i class="accountDot color'+color+'"></i><span>'+e(Accounts.label(r.funding))+'</span><b>'+cash(r.value)+'</b></div>'
+    const kept=s.updated.has(r.funding)?'':'<small>已保留</small>'
+    return '<div>'+accountMark(r.funding)+'<span>'+e(Accounts.label(r.funding))+'</span>'+kept+'<b>'+cash(r.value)+'</b></div>'
   }).join('')+'</div>'
 }
 function balanceFeedback(s){

@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f6f3">
-<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#101113">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#f4f7fc">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; connect-src blob:; form-action 'none'; base-uri 'none'; object-src 'none'">
 <title>合账 · 微信与支付宝</title>
-<style>:root{color-scheme:light dark;--ink:#12222b;--muted:#61717b;--brand:#007363;--soft:#dff6f0;--line:#172c4015;--green:#007d63;--wash:#eef3f6;--bot:env(safe-area-inset-bottom,0px);--top:env(safe-area-inset-top,0px);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-synthesis:weight;font-variant-numeric:tabular-nums;-webkit-text-size-adjust:100%}
+<style>:root{color-scheme:only light;--bot:env(safe-area-inset-bottom,0px);--top:env(safe-area-inset-top,0px);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-synthesis:weight;font-variant-numeric:tabular-nums;-webkit-text-size-adjust:100%}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 body{margin:0;color:var(--ink);background:#fff}
 h1,h2,h3,p{margin:0}
@@ -157,36 +157,31 @@ h1,h2,.entry b,.total,.amt,.dhead b{font-family:-apple-system,BlinkMacSystemFont
 @media(max-width:365px){.draftitem .row{gap:6px}.draftitem small{font-size:12px}.hist>span:nth-child(2){font-size:12px}}
 
 :root{
-  --ink:#191b1a;--brand:#306824;--muted:#686d69;--soft:#e1f4cb;--wash:#edeeea;--canvas:#f6f6f3;--sheet:#fff;--line:#191d1917;
-  --signal:#87b741;--bright:#d0fa79;--green:#38755c;--hint:#8c490b;--dawn:#fff3df;
-  --blur:#ffffffe0;--rim:inset 0 1px 1px #fff,inset 0 -1px 1px #2224;--shadow:0 7px 28px #18220f1a,0 2px 6px #18220f0a
-}
-@media(prefers-color-scheme:dark){
-  :root{
-    --ink:#f5f6f3;--brand:#c7ee83;--muted:#a1a4a1;--soft:#303a26;--wash:#27292b;--canvas:#101113;--sheet:#1b1c1f;--line:#fff1;
-    --signal:#c8f385;--green:#87ddb0;--hint:#ffd18c;--dawn:#422f1f;
-    --blur:#2d3032d9;--rim:inset 0 1px 1px #ffffff3d,inset 0 -1px 1px #ffffff0f;--shadow:0 5px 24px #0004,0 1px 3px #0003
-  }
-  .danger{color:#ff9292}
+  --ink:#11213a;--muted:#5c6e86;--brand:#1761db;--soft:#e8f1ff;--wash:#f1f5fa;--canvas:#f4f7fc;--sheet:#fff;--line:#1c467b14;
+  --signal:#4485f6;--green:#087c5f;--hint:#884508;--dawn:#fff4e2;--bright:#236cf2;
+  --shadow:0 5px 18px #294b7d08,0 1px 3px #294b7d07;
+  --gutter:clamp(14px,4.25vw,22px)
 }
 body,#page{background:var(--canvas)}
-#page{position:relative;padding:calc(10px + var(--top)) 20px calc(126px + var(--bot))}
+#page{position:relative;padding:calc(10px + var(--top)) var(--gutter) calc(112px + var(--bot))}
 button{transition:transform .17s ease,opacity .15s}
 button:active{transform:scale(.98);opacity:.8}
-header{padding:0 0 2px;height:60px;gap:9px}
-h1{font-size:24px;letter-spacing:-.8px;font-weight:720}
+header{padding:0 2px 0 3px;height:56px;gap:9px;margin:0 0 13px}
+h1{font-size:24px;letter-spacing:-.8px;font-weight:700;white-space:nowrap}
 h2{font-size:19px}
-.brandmark{display:flex;align-items:center;justify-content:center;width:24px;height:27px;gap:3px;transform:skew(-17deg)}
-.brandmark i{width:8px;height:20px;border-radius:2px;background:var(--ink)}
-.brandmark i+i{height:15px;margin-top:5px;background:var(--signal)}
-.tag{font-size:11px;border-radius:20px;padding:7px 10px;background:var(--wash);color:var(--muted)}
-.months{display:flex;align-items:center;border-radius:24px;background:var(--wash);box-shadow:inset 0 0 0 1px var(--line)}
+.brandmark{position:relative;width:26px;height:26px;flex:none;transform:rotate(-12deg)}
+.brandmark i{position:absolute;inset:1px 1px 6px 2px;border-radius:6px;background:linear-gradient(145deg,#55d4ff,#428cff)}
+.brandmark i+i{inset:7px 1px 0 1px;background:linear-gradient(125deg,#438fff,#1751ed);transform:rotate(12deg);box-shadow:inset 0 1px .5px #ffffff90}
+.brandmark i+i:after{content:"";position:absolute;right:4px;top:8px;width:6px;height:3px;border-radius:2px;background:white}
+.tag{font-size:12px;border-radius:20px;padding:8px 10px;background:#ffffffd9;color:var(--brand)}
+.months{display:flex;align-items:center;border-radius:24px;background:var(--sheet);box-shadow:var(--shadow)}
+header .icon{background:var(--sheet);border-radius:50%;box-shadow:var(--shadow)}
 .period{display:flex;align-items:center;justify-content:center;white-space:nowrap;min-width:100px;height:44px;gap:5px;font-size:15px;font-weight:600}
 .step{flex:none;width:44px;height:44px;border-radius:50%;display:grid;place-items:center}
 .step svg{width:18px;height:18px;stroke-width:2.25}
 .step:first-child svg{transform:rotate(180deg)}
 .step:active{background:var(--line)}
-.todayLink{font-size:14px;font-weight:600;min-height:42px;margin:-4px 0 -3px 14px;color:var(--brand)}
+.todayLink{font-size:14px;font-weight:600;min-height:36px;margin-left:9px;color:var(--brand);background:#ffffffdf;padding:0 10px;border-radius:22px}
 .yearRow,.monthFoot,.monthRecent{display:flex;align-items:center;justify-content:space-between}
 .yearRow{margin:16px 0}
 .yearRow .step{background:var(--wash)}
@@ -200,8 +195,8 @@ h2{font-size:19px}
 .monthCell.vacant:not([aria-pressed=true]) b{color:var(--muted);font-weight:500}
 .summary .total,.summary .twocol{touch-action:pan-y pinch-zoom;user-select:none;-webkit-user-select:none}
 .monthCell.current{box-shadow:inset 0 0 0 1.5px var(--brand)}
-.monthCell[aria-pressed=true]{background:var(--bright);color:#172409;box-shadow:none}
-.monthCell[aria-pressed=true] small{color:#344616}
+.monthCell[aria-pressed=true]{background:var(--bright);color:white;box-shadow:none}
+.monthCell[aria-pressed=true] small{color:white}
 .monthFoot{margin-top:12px;font-size:13px;color:var(--muted)}
 .monthRecent{flex-wrap:wrap;justify-content:flex-start;gap:8px;margin-top:6px}
 .monthRecent .tag{font-size:13px;min-height:40px;padding-inline:12px;color:var(--ink)}
@@ -214,92 +209,105 @@ h2{font-size:19px}
   .monthRecent .tag{font-size:12px;padding-inline:9px}
 }
 .period svg{width:15px}
-header .icon,.filters .icon{width:38px;height:40px}
+header .icon,.filters .icon{width:40px;height:40px}
 header .icon svg,.filters .icon svg{width:21px;height:21px}
-.summary{padding:17px 2px 20px;border-bottom:1px solid var(--line)}
-.cap{display:flex;align-items:center;color:var(--muted);font-weight:500;font-size:14px}
-.cap .icon{height:35px}
+.summary{isolation:isolate;background:white;border-radius:26px;box-shadow:var(--shadow);overflow:hidden}
+.snapshot{position:relative;z-index:0;background:linear-gradient(180deg,#ffffff00 32%,#fff 100%),linear-gradient(115deg,#edf6ff,#e0eeff 68%,#cae2ff);padding:13px var(--gutter) 19px}
+.folds{position:absolute;inset:0 0 auto auto;width:64%;height:100%;pointer-events:none;z-index:-1;opacity:.93;stroke-width:0}
+.snapshot:after{content:"";position:absolute;inset:0;background:linear-gradient(to bottom,transparent 35%,white 100%),linear-gradient(102deg,transparent 2%,#ecf5ff 34%,#ebf4ff96 59%,transparent 84%);z-index:-1;pointer-events:none}
+.cap{display:flex;align-items:center;color:#435a77;font-weight:500;font-size:14px;min-height:38px}
+.cap .icon{height:38px;width:38px}
 .cap svg{width:18px;height:18px}
 .total,.twocol b,.amt,.axis,.trend output,.photoDetail strong{font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;font-variant-numeric:tabular-nums}
-.total{font-size:clamp(47px,14vw,70px);font-weight:650;letter-spacing:-.055em;line-height:1.08;margin:0 0 17px -1px;overflow-wrap:anywhere}
-.total span{font-size:.64em;vertical-align:.16em;margin-right:.14em;letter-spacing:-.04em;font-weight:550}
-.total em{font-style:normal;font-size:.8em;letter-spacing:-.045em}
-.total.long{font-size:clamp(30px,9.8vw,45px)}
-.total.tiny{font-size:clamp(21px,6vw,30px)}
-.twocol{gap:25px;align-items:flex-start}
-.twocol div{display:flex;min-width:0;gap:8px;align-items:baseline;color:var(--muted);font-size:13px}
-.twocol span{flex:none}
-.twocol b{font-size:16px;font-weight:550;letter-spacing:-.25px;color:var(--ink);overflow-wrap:anywhere}
-.trend{margin:25px 0 0}
-.trend h2,.trend output{font-size:12px;color:var(--muted);font-weight:500;letter-spacing:.15px}
-.pulse,.axis{display:grid;grid-template-columns:repeat(var(--days),minmax(0,1fr));margin:10px -3px 0}
-.pulse{--pitch:9px;--radius:2.6px;touch-action:pan-y;user-select:none}
-.pulse button{position:relative;height:calc(10 * var(--pitch));width:100%;min-width:0;display:flex;align-items:flex-end;touch-action:pan-y;transition:none}
-.pulse button:before,.pulse i{content:"";position:absolute;inset:auto 0 0;height:100%;background:radial-gradient(circle,var(--color) var(--radius),transparent calc(var(--radius) + .65px)) center bottom/100% var(--pitch) repeat-y;pointer-events:none}
-.pulse button:before{--color:var(--line);--radius:1.55px}
-.pulse i{--color:var(--signal)}
-.pulse button.cursor:before{--color:var(--muted);opacity:.48}
-.pulse button.cursor i{--color:var(--ink)}
+.total{font-size:clamp(41px,12.4vw,58px);font-weight:650;letter-spacing:-.048em;line-height:1.1;margin:0 0 18px;overflow-wrap:anywhere}
+.total span{font-size:.64em;vertical-align:.15em;margin-right:.13em;letter-spacing:-.04em;font-weight:540}
+.total em{font-style:normal;font-size:.8em;letter-spacing:-.03em}
+.total.long{font-size:clamp(28px,9.3vw,44px)}
+.total.tiny{font-size:clamp(20px,5.7vw,30px)}
+.twocol{align-items:center;gap:clamp(12px,6vw,33px)}
+.twocol div{display:grid;min-width:0;gap:4px;color:var(--muted);font-size:12.5px}
+.twocol b{font-size:17px;font-weight:600;letter-spacing:-.25px;color:var(--ink);overflow-wrap:anywhere}
+.twocol .link{display:flex;align-items:center;gap:5px;font-size:14px;white-space:nowrap}
+.syncLink svg{width:17px;height:17px}
+.openWallet{display:inline-flex;align-self:center;flex:none;align-items:center;justify-content:center;gap:5px;font-size:14px;font-weight:600;background:var(--soft);border-radius:22px;min-height:39px;margin-left:auto;padding:0 13px;color:var(--brand)}
+.openWallet svg,.otherAccount svg{width:17px;height:17px}
+.trend{margin:0 var(--gutter);padding:15px 0 18px;border-top:1px solid var(--line)}
+.trend h2,.trend output{font-size:13px;color:var(--muted);font-weight:500}
+.trend h2{font-size:15px;color:var(--ink);font-weight:600}
+.pulse,.axis{display:grid;grid-template-columns:repeat(var(--days),minmax(0,1fr));margin:13px -3px 0}
+.pulse{height:112px;touch-action:pan-y;user-select:none;background:linear-gradient(var(--line) 1px,transparent 1px) 0 0/100% 50%;border-bottom:1px solid var(--line)}
+.pulse button{position:relative;width:100%;min-width:0;display:flex;justify-content:center;align-items:flex-end;touch-action:pan-y;transition:none}
+.pulse i{width:58%;background:linear-gradient(#7cadff,#b0d5fc);min-height:3px;border-radius:6px 6px 2px 2px;pointer-events:none}
+.pulse .cursor i{background:linear-gradient(#1563e9,#439afe)}
 .axis{color:var(--muted);font-size:11px;line-height:1.2;margin-top:9px}
 .axis span{justify-self:center}
-#page[data-view=stats] .pulse{--pitch:12px}
 .inboxcard{display:flex;align-items:center;width:100%;text-align:left;gap:12px;background:var(--soft);padding:15px;margin:16px 0;border-radius:19px}
 .inboxcard .scan{color:var(--brand)}
 .inboxcard small{display:block;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .inboxcard strong{font-size:14px;color:var(--brand);flex:none}
 .inboxcard strong svg{width:15px;margin-left:3px}
-.filters{margin:19px 0 5px;gap:2px;padding:0}
+.filters{margin:22px 0 7px;gap:2px;padding:0 3px}
 .filters h2{font-size:19px;letter-spacing:-.4px}
-.chip{height:33px;min-width:44px;padding:0 11px;border-radius:19px;background:none;color:var(--muted);font-weight:520;font-size:13px}
-.chip.on{background:var(--wash);color:var(--ink);font-weight:650}
+.chip{height:34px;min-width:44px;padding:0 11px;border-radius:19px;background:none;color:var(--muted);font-weight:500;font-size:14px}
+.chip.on{background:#e2edff;color:var(--brand);font-weight:600}
 .filters .icon.active{color:var(--brand);background:var(--soft)}
 .days{margin:0}
-.dhead{padding:14px 0 6px;min-height:38px;border:0}
-.dhead b,.dhead span{font-size:13px;font-weight:460;color:var(--muted)}
-.entry{min-height:72px;gap:12px;padding:11px 0}
+.dhead{padding:9px 4px;min-height:38px;border:0}
+.dhead b,.dhead span{font-size:13px;font-weight:470;color:var(--muted)}
+.group{padding:0 15px;margin-bottom:9px}
+.entry{min-height:70px;gap:11px;padding:11px 0}
 .entry b{font-weight:560;font-size:16px}
 .entry small{margin-top:4px;font-size:12.5px}
-.amt{font-size:18px;letter-spacing:-.45px;font-weight:600}
-.tile,.entry .tile,.tool:nth-child(n) .tile{width:42px;height:42px;display:grid;place-items:center;color:var(--ink);background:var(--wash);border-radius:50%}
+.amt{font-size:18px;letter-spacing:-.35px;font-weight:600}
+.tile,.tool .tile{width:40px;height:40px;display:grid;place-items:center;color:var(--brand);background:var(--soft);border-radius:14px}
 .tile svg{width:21px;height:21px;stroke-width:1.8}
-.entry .money{color:var(--green)}
-nav{position:fixed;bottom:max(16px,var(--bot));left:50%;transform:translateX(-50%);width:calc(100% - 36px);max-width:495px;display:flex;align-items:center;gap:12px;z-index:2}
-nav:before{content:"";position:absolute;inset:-26px -18px calc(-30px - var(--bot));background:linear-gradient(transparent,var(--canvas) 90%);pointer-events:none;z-index:-1}
-.tabs,.add{box-shadow:var(--rim),var(--shadow)}
-.tabs{display:flex;flex:1;height:65px;padding:5px;border-radius:36px;background:var(--blur);-webkit-backdrop-filter:blur(24px);backdrop-filter:blur(24px)}
-.tabs button{flex:1;display:flex;flex-direction:column;gap:3px;justify-content:center;align-items:center;border-radius:30px;font-size:11px;color:var(--muted);font-weight:550}
-.tabs button.active{color:var(--brand);background:var(--soft)}
-.tabs svg{width:21px;height:21px}
-.add{width:63px;height:63px;flex:none;background:var(--bright);color:#171a15;border-radius:50%}
-.add svg{width:31px;height:31px;stroke-width:2.2}
-.add:active{transform:scale(.93)}
+.entry .money{color:var(--green);background:#e0f8ee}
+.entry .food{color:#c8621c;background:#fff2df}
+.entry .tea{color:#7252bf;background:#f3edff}
+.entry .train{color:#067d9d;background:#def6fb}
+nav{position:fixed;bottom:max(13px,var(--bot));left:50%;transform:translateX(-50%);width:calc(100% - 32px);max-width:490px;z-index:2}
+nav:before{content:"";position:absolute;inset:-18px -16px calc(-28px - var(--bot));background:linear-gradient(transparent,var(--canvas) 95%);pointer-events:none;z-index:-1}
+.tabs{display:grid;grid-template-columns:repeat(5,1fr);align-items:center;justify-items:center;height:70px;padding:4px 6px;border-radius:36px;background:#ffffffed;border:1px solid white;box-shadow:0 5px 25px #2747781c,0 1px 5px #23497509;-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px)}
+.tabs button:not(.add){width:100%;height:100%;display:flex;flex-direction:column;gap:4px;justify-content:center;align-items:center;border-radius:32px;font-size:11px;color:var(--muted);font-weight:500}
+.tabs button.active:not(.add){color:var(--brand);font-weight:650}
+.tabs svg{width:22px;height:22px}
+.add{width:50px;height:50px;background:linear-gradient(150deg,#54a5ff 0%,#246eff 55%,#185ce4);color:white;border-radius:50%;box-shadow:inset 0 1px 2px #fff6,0 4px 10px #246eff3b}
+.add svg{width:28px;height:28px;stroke-width:2.15}
+.add:active{transform:scale(.94)}
 #toast{bottom:calc(98px + var(--bot));background:var(--ink);color:var(--canvas)}
-.welcome{margin:18px 0 0;padding:0}
-.start{display:flex;width:100%;gap:14px;padding:21px 17px;align-items:center;text-align:left;border-radius:21px;background:var(--sheet);margin-bottom:10px}
-.start:first-child{background:var(--soft);color:var(--brand)}
-.start b{font-size:16px;font-weight:600;flex:1}
-.start>svg:last-child{height:18px;width:18px}
+.welcome{margin:16px 0 0;padding:0}
+.start{display:flex;width:100%;gap:13px;padding:19px var(--gutter);align-items:center;text-align:left;border-radius:20px;background:var(--sheet);margin-bottom:10px;box-shadow:var(--shadow)}
+.start>svg:first-child,.menuitem>svg:first-child{color:var(--brand);width:22px}
+.start b{font-size:16px;font-weight:560;flex:1}
+.start>svg:last-child{height:18px;width:18px;color:var(--muted)}
 .welcome .demo{display:block;font-size:14px;font-weight:500;color:var(--muted);margin:14px auto}
 .demo svg{width:16px;height:16px}
-.section,.tools{margin:24px 0 0}
-.section+.section{padding-top:20px;border-top:1px solid var(--line)}
+.section,.tools{margin:14px 0 0}
+.section,.group,.tools,.walletStrip{border-radius:21px;background:var(--sheet);box-shadow:var(--shadow)}
+.section{padding:17px var(--gutter) 12px}
 .section .line:last-child,.section .hist:last-child,.tool:last-child,.menuitem:last-child{border:0}
-.section h2{font-size:18px}
+.section h2{font-size:17px}
 .fundview h2{margin:0}
-.tool.menuitem{background:var(--sheet);border:0;border-radius:22px;padding:20px 16px;gap:16px;margin-bottom:12px}
-.tools{padding:0}
-.tool:first-child .tile{background:var(--bright);color:#191b1a}
-.tool b{font-weight:600;font-size:17px}
+.fundbar{height:8px}
+.tool.menuitem{padding:18px 0;gap:14px}
+.tools{padding:0 var(--gutter)}
+.tool+.tool .tile{background:#e9f7f5;color:#0c8274}
+.tool b{font-weight:600;font-size:16px}
 .tool small,.hist small{display:block;margin-top:5px}
 .hist{min-height:68px;gap:16px}
-.primary{background:var(--ink);color:var(--canvas);border-radius:25px;min-height:49px}
+.primary{background:var(--bright);color:#fff;border-radius:17px;min-height:50px}
 .primary svg{width:20px;height:20px}
-.secondary{border-radius:24px;color:var(--ink);background:var(--wash)}
-#sheet{background:var(--sheet);color:var(--ink);border-radius:30px 30px 0 0;box-shadow:var(--shadow)}
-#sheet::backdrop{background:#0b0c113d;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.secondary{border-radius:17px;color:var(--ink);background:var(--wash)}
+.secondary.danger{color:#b42336}
+#sheet{background:var(--sheet);color:var(--ink);border-radius:28px 28px 0 0;box-shadow:var(--shadow)}
+#sheet::backdrop{background:#0e294333;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
 .shead .icon,.checkbottom{background:var(--sheet)}
 .shead .icon{background:var(--wash)}
 .shead h2{font-size:21px}
+#sheet .menuitem{min-height:54px}
+#sheet .menuitem.accountItem{min-height:65px}
+.switchline{background:var(--wash)}
+.version{display:block;text-align:center;font-size:12px;padding:16px 0 0}
 .maybe,.draftitem .attention,.warn{color:var(--hint);background:var(--dawn)}
 #starting{margin-top:15px;color:var(--muted)}
 [hidden]{display:none!important}
@@ -332,31 +340,24 @@ input.photoPick:checked:after,input.include:checked:after,.pickdraft:checked:aft
   .period{font-size:13px;gap:3px}
   .entry{min-height:66px;gap:10px}
   .entry small{font-size:12px}.amt{font-size:16px}.chip{padding:0 8px}
-  nav{width:calc(100% - 24px);gap:10px}.tabs{height:62px}.add{width:59px;height:59px}
   .tag{padding:5px;font-size:11px}
-  .pulse{--radius:2px;--pitch:8px}
+
 }
-@media(max-width:345px){.brandmark{display:none}.entry b{font-size:15px}.hist{gap:8px}}
+@media(max-width:345px){.brandmark{display:none}.cap{font-size:12px}.todayLink{margin-left:4px;font-size:12px;padding:0 7px}.cap .icon{width:30px}.entry b{font-size:15px}.hist{gap:8px}}
 @media(prefers-reduced-motion:reduce){button{transition:none}button:active,.add:active{transform:none}}
 @media(prefers-reduced-transparency:reduce){.tabs{background:var(--sheet);backdrop-filter:none}}
 
-.twocol{align-items:center;gap:clamp(10px,4vw,24px)}
-.openWallet{display:inline-flex;flex:none;align-items:center;justify-content:center;gap:5px;font-size:13px;font-weight:600;background:var(--wash);border-radius:22px;min-height:35px;margin-left:auto;padding:0 11px;color:var(--ink)}
-.openWallet svg,.otherAccount svg{width:16px;height:16px}
 .walletStrip{background:var(--sheet);border:0;padding:0 14px;border-radius:18px;margin-top:14px;min-height:57px;font-size:14px;gap:8px}
 .walletStrip>svg:first-child{color:var(--brand);width:20px}
 .walletStrip b,.accountItem b{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .walletStrip .grow{min-width:5em}
-.walletTotal{background:var(--wash);padding:19px;border-radius:22px;margin:6px 0 12px}
+.walletTotal{background:linear-gradient(115deg,#f1f7ff,#dceeff);padding:19px;border-radius:22px;margin:6px 0 12px}
 .walletTotal small,.accountItem small,.balancePick small{display:block;color:var(--muted);font-size:12px;font-weight:400}
 .walletTotal strong{display:block;letter-spacing:-1.2px;font-size:clamp(24px,8vw,36px);font-weight:580;overflow-wrap:anywhere;margin-top:4px;font-variant-numeric:tabular-nums}
 .accountItem{gap:10px;min-height:68px;font-size:15px}
 .accountItem .grow{min-width:5em}
 .accountItem small{margin-top:4px}
 .accountItem .muted{font-size:13px}
-.accountDot{flex:none;width:11px;height:11px;border-radius:50%;background:#9b96c9;box-shadow:inset 0 1px 1px #ffffff70,inset 0 -1px 2px #0002}
-.color0{background:#36c278}.color1{background:#5b99f1}.color2{background:#249d98}.color3{background:#f27961}
-.otherAccount{display:flex;align-items:center;gap:6px;margin:12px 0}
 .balanceRow{display:grid;grid-template-columns:minmax(0,1fr) minmax(90px,35%);align-items:center;gap:7px 10px;padding:14px 0;border-bottom:1px solid var(--line)}
 .balanceRow label{margin:0;display:grid;grid-template-columns:auto 1fr;align-items:center;gap:4px 9px;color:var(--ink);font-size:15px}
 .balanceRow input{margin:0;min-width:0}
@@ -364,30 +365,46 @@ input.photoPick:checked:after,input.include:checked:after,.pickdraft:checked:aft
 .balanceRow input[type=datetime-local],.balanceRow select{grid-column:span 2;font-size:15px;margin:0;min-width:0}
 .balanceRow input[type=text]{text-align:right;padding:9px}
 #balanceSum{font-size:14px;text-align:center;padding:4px}
-@media(max-width:400px){
- .filters .chip{padding:0 8px;font-size:13px}
- .filters h2{font-size:16px}
- .twocol div{display:grid;gap:3px}
- .openWallet{padding:0 9px}
- .dhead{flex-wrap:wrap;row-gap:4px}
-}
-
-.assetRows{margin-top:15px;padding-top:12px;border-top:1px solid var(--line)}
-.assetLine{display:grid;width:100%;grid-template-columns:1.16fr 1fr 1fr;align-items:center;gap:8px;min-height:39px;font-size:14px;text-align:right}
-.assetLine>:first-child{display:flex;align-items:center;text-align:left;gap:8px}
-.assetLine .accountDot{width:9px;height:9px}
+.assetRows{margin:0 var(--gutter);padding:14px 0 10px;border-top:1px solid var(--line)}
+.assetLine{display:grid;width:100%;grid-template-columns:1.21fr 1fr .92fr;align-items:center;gap:7px;min-height:44px;font-size:14px;text-align:right}
+.assetLine>:first-child{display:flex;align-items:center;text-align:left;gap:9px}
 .assetLine b,.assetLine span{min-width:0;overflow-wrap:anywhere}
-.assetLine b{font:550 15px -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;letter-spacing:-.25px;font-variant-numeric:tabular-nums}
+.assetLine b{font:560 15px -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;letter-spacing:-.18px;font-variant-numeric:tabular-nums}
 .assetLine b:last-child{color:var(--muted);font-weight:450}
 .assetLine b.pos{color:var(--green)}
-.assetHead{min-height:21px;font-size:12px;color:var(--muted);margin-bottom:3px}
-.assetRows+.trend{margin-top:16px}
-.syncLink{padding:0;font-weight:600}
-@media(max-width:375px){.assetLine{font-size:12px;gap:5px}.assetLine b{font-size:13px}.assetLine>:first-child{gap:5px}.assetHead{font-size:11px}}
+.assetHead{min-height:18px;font-size:12px;color:var(--muted);margin-bottom:5px}
+.extraAccounts{border:0}
+.extraAccounts summary{min-height:35px;justify-content:center;gap:4px;font-size:12px;font-weight:500;color:var(--muted)}
+.extraAccounts summary svg{margin:0;width:14px;transform:rotate(90deg)}
+.extraAccounts[open] summary svg{transform:rotate(-90deg)}
+.accountMark{flex:none;width:26px;height:26px;display:inline-grid;place-items:center;border-radius:9px;color:#6472aa;background:#eef0fa;font-size:16px;line-height:1;font-weight:650;font-style:normal}
+.accountMark svg{width:18px;height:18px;stroke-width:2}
+.color0{color:#09955c;background:#def8ec}
+.color1{color:#1675ed;background:#e7f2ff}
+.color2{color:#07897b;background:#ddf6f3}
+.color3{color:#d64c48;background:#ffedee}
+@media(max-width:375px){
+  .assetLine{font-size:13px;gap:5px}
+  .assetLine b{font-size:13px}
+  .assetLine>:first-child{gap:6px}
+  .assetHead{font-size:11px}
+  .accountMark{width:23px;height:23px;border-radius:8px;font-size:15px}
+  .accountMark svg{width:16px;height:16px}
+  .twocol{gap:13px}.twocol b{font-size:15px}
+  .openWallet{padding:0 10px}
+  .tabs{height:64px}.add{width:45px;height:45px}
+  .filters h2{font-size:16px}.filters .chip{padding:0 6px;min-width:36px}
+  .summary{border-radius:22px}
+}
 .walletScan{display:flex;align-items:center;justify-content:center;gap:9px;margin:12px 0}
 .balanceManual summary{padding:14px 0;color:var(--brand);font-weight:550}
 .balanceManual{margin:8px 0}
-.balanceResult{margin:6px 0 18px;padding:3px 16px;background:var(--wash);border-radius:20px}
+.receiptNote{font-size:14px;line-height:1.5;color:var(--muted);margin:16px 0 8px}
+.balanceResult{margin:6px 0 13px}
+.balanceResult small{font-size:12px;color:var(--muted)}
+.resultNotes{margin:16px 0;gap:8px}
+.resultNotes b{font-size:15px;font-weight:500}
+.resultNotes>svg{color:var(--green);width:38px;height:38px;border-radius:50%;padding:8px;background:#def8ec}
 .balanceResult>div{display:flex;align-items:center;gap:10px;min-height:48px;font-size:15px}
 .balanceResult>div+div{border-top:1px solid var(--line)}
 .balanceResult b{margin-left:auto;font-weight:600;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
@@ -2284,7 +2301,8 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
   // OCR 有时把固定标题和金额小数部分切成多行。只拼已知词、标点和单位，绝不把相邻两串数字连成金额。
   const splitWords = new RegExp([
     '收付款','钱包','我的零钱','零钱通','零钱','余额宝','余额','支付宝','工商银行','农业银行','金穗借记卡','工银灵通卡',
-    '牡丹灵通卡','借记卡','储蓄卡','人民币','可用','账户','活期','总金额','持有金额','昨日收益'
+    '牡丹灵通卡','借记卡','储蓄卡','人民币','可用','账户','活期','总金额','持有金额','昨日收益',
+    '掌银助手','查询服务','明细查询','提现','充值','广告'
   ].map(word=>word.split('').join('\\n?')).join('|'),'g')
   function ocrLines(normalized) {
     const packed=normalized.split(/\n+/).map(v=>v.replace(/(20\d\d[年./-]\d\d?[月./-]\d\d?日?)\s+(?=\d\d?:)/,'$1T')
@@ -2335,13 +2353,44 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
   // 横排功能栏不改变当前卡片。独立“信用卡”“贷款”标题仍然切断借记账户归属。
   const accountMenu = /^(?:扫一扫|转账|汇款|存款|理财通?|贷款|信用卡(?:还款)?|银行卡|基金|保险|生活缴费|养老金|账户管理|我的账户|更多|全部|首页|生活|我的|收付款|支付分|亲属卡|保障|客服|服务|交易记录|快捷支付)+$/
   const mixedMenu = s=>/信用卡|贷款/.test(s)&&/转账|理财|存款|基金|生活缴费|收付款/.test(s)&&accountMenu.test(s)
+  // 只有定位到账户面板才按页面分区。普通动账通知仍交给流水识别，不从历史交易反推余额。
+  function accountArea(lines) {
+    const body=lines.join('\n'),compact=lines.join('')
+    const overview=body.split(/余额\s*变\s*动\s*明\s*细/,1)[0]
+    const header=overview.replace(/\n/g,'')
+    if(/可用余额/.test(header)&&/提现/.test(header)&&/充值/.test(header)&&
+       /支付宝|余额青春版|小荷包|亲情卡生活费/.test(header)&&
+       !/微信|零钱|银行(?!卡)|储蓄卡|借记卡|余额宝|信用卡|花呗|借呗|贷款/.test(header)){
+      // 支付宝的页面标题只有「余额」。忽略底部历史流水，即使顶部余额为零或已隐藏。
+      const panel=overview.replace(/(^|余额|有保障[>›»〉》→]*)(可用余额(?:\s*\(元\))?)[◎◉⊙]?/m,'$1\n$2')
+      return ['支付宝',...panel.split('\n').filter(Boolean)]
+    }
+    if(/余额查询服务/.test(compact)&&/工商银行/.test(compact)&&/明细查询|本服务由(?:中国)?工商银行提供/.test(compact)){
+      // 查询服务中的提醒是设置入口，不是「余额变动」推送。
+      return body.replace(/余额\s*变\s*动\s*(?:短\s*信\s*)?提\s*醒/g,'提醒设置')
+        .replace(/查询服务[☆★.·…]*(?=(?:中国)?工商银行)/,'查询服务\n')
+        .replace(/(\d)(?=目?明细查询|提醒设置)/g,'$1\n').split('\n')
+    }
+    // 农行「我的账户」不一定有银行全称。掌银助手和账户控件共同确认归属，卡号不参与判断。
+    if(/我的账户.{0,100}掌银助手.{0,240}借记卡.{0,150}人民币可用余额/.test(compact)&&
+       /查看\/?分享|设置别名|活钱理财|时时付/.test(compact)&&
+       !/银行(?!卡)|[工建招中交]行|微信|支付宝/.test(compact.replace(/农业银行/g,''))){
+      return body.replace(/掌银助手[\s\S]{0,240}?广告[】\]]?(?=\s*借记卡)/,'')
+        .replace('借记卡','\n农业银行\n借记卡')
+        .replace(/人民币\s*可用余额/g,'\n人民币可用余额')
+        .replace(/(\d)(?=详情|查询明细|时时付|信用卡)/g,'$1\n')
+        .split('\n').filter(Boolean)
+    }
+    return lines
+  }
   function prepare(text) {
     if (typeof text!=='string'||!text.trim()||text.length>40000) return null
     const normalized = text.normalize('NFKC').replace(/[\u200b-\u200f\ufeff]/g,'')
       .replace(/\r\n?/g,'\n').replace(/零[ \t]*钱(?:[ \t]*通)?|余[ \t]*额[ \t]*宝/g,m=>m.replace(/\s/g,''))
       .replace(/[\t ]+(?=(?:微信)?零钱通?|支付宝余额|余额宝|(?:中国)?(?:工商|农业|建设|招商|交通)银行|(?:昨日|累计)收益|(?:花呗|借呗|可用额度))/g,'\n')
       .replace(/([\d元])[\t ]+(?=(?:账户|可用)?余额|(?:储蓄卡|借记卡)[(])/g,'$1\n')
-    return ocrLines(normalized)
+    const source=ocrLines(normalized)
+    return {source,lines:accountArea(source)}
   }
   function transactionPage(lines) {
     const body = lines.join('\n'), compact = lines.join('')
@@ -2359,11 +2408,11 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
           !excluded.test(line) && !excluded.test(lines[i-1]||''))
   }
   function isTransactionScreen(text) {
-    const lines=prepare(text)
+    const lines=prepare(text)?.lines
     return !!lines&&transactionPage(lines)
   }
   function isAccountScreen(text) {
-    const lines=prepare(text)
+    const lines=prepare(text)?.lines
     if(!lines||transactionPage(lines))return false
     const compact=lines.join('')
     return servicePair.test(compact) || /我的零钱|零钱通|微信零钱|微信钱包|余额宝|账户总览|我的账户|我的银行卡|银行卡详情|账户详情|总资产|资产总额/.test(compact) ||
@@ -2391,11 +2440,12 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
   }
 
   function parse(text,now=new Date(),allowUnknown=false) {
-    const lines=prepare(text)
-    if (!lines) return null
+    const page=prepare(text)
+    if (!page) return null
+    const {lines,source}=page
     const compact = lines.join('')
     if (!/零钱|钱包|余额|储蓄卡|借记卡|灵通卡|可用金额/.test(compact)||transactionPage(lines)) return null
-    const privacy = compact.replace(/20\d\d[年./-]\d\d?[月./-]\d\d?日?\d\d?:\d\d(?::\d\d)?/g,'')
+    const privacy = source.join('').replace(/20\d\d[年./-]\d\d?[月./-]\d\d?日?T?\d\d?:\d\d(?::\d\d)?/g,'')
     if (/验证码|校验码|动态口令|支付密码|登录密码|取款密码|安全码|身份证|密码验证|OTP|CVV|CVC|[\w.+-]+@[\w.-]+\.\w+/i.test(privacy) ||
         /\d{11,}/.test(privacy.replace(/[-‐‑–—]/g,''))) {
       throw Error('发现敏感信息。请遮住完整号码和验证信息，只保留账户类型及余额。')
@@ -4294,14 +4344,36 @@ async function save(next,msg,s=screen,top=false){
   } finally {saving=false}
 }
 const albumIcon='<svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="3" width="16" height="15" rx="3"/><path d="M2.5 7v10a4 4 0 004 4h11M6 15l4-4 3 3 4-5 4 5"/><circle cx="11" cy="7.5" r="1.25"/></svg>'
+const settingsIcon='<svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" stroke-linejoin="round" fill="none"><path d="m10 2 4 0 .8 2.5 2 1.2 2.6-.6 2 3.5-1.8 2V13l1.8 2.2-2 3.5-2.6-.5-2 1.2L14 22h-4l-.8-2.6-2-1.2-2.6.5-2-3.5L4.4 13v-2.4l-1.8-2 2-3.5 2.6.6 2-1.2z"/><circle cx="12" cy="12" r="3.3"/></svg>'
+// 装饰只在汇总区右侧，金额与日期始终用原生文本。
+const folds=`<svg class="folds" aria-hidden="true" viewBox="0 0 240 160" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="aqua" x1=".25" y1="1" x2=".9" y2="0"><stop stop-color="#fff"/><stop offset=".55" stop-color="#97e5ff"/><stop offset="1" stop-color="#6d9dff"/></linearGradient>
+    <linearGradient id="blue" x1=".2" y1=".6" x2=".95" y2="0"><stop stop-color="#eff9ff"/><stop offset=".46" stop-color="#96ceff"/><stop offset=".78" stop-color="#4d85ff"/><stop offset="1" stop-color="#6089ff"/></linearGradient>
+    <linearGradient id="glass" x1=".25" y1="1" x2=".96" y2=".14"><stop stop-color="#fff"/><stop offset=".72" stop-color="#daf4ff"/><stop offset="1" stop-color="#a0cfff"/></linearGradient>
+  </defs>
+  <path fill="url(#aqua)" d="M5 128C146 99 114 -30 254 -14V168H5Z"/>
+  <path fill="url(#blue)" d="M0 120C134 125 113 -4 245 8V170H0Z"/>
+  <path fill="url(#glass)" d="M0 95C154 168 138 3 260 45V170H0Z"/>
+  <path fill="url(#aqua)" d="M61 136C147 82 165 135 249 21V164H61Z"/>
+  <path fill="url(#glass)" d="M0 143C153 93 154 161 258 54V165H0Z"/>
+</svg>`
+function accountMark(f){
+  const i=Accounts.common.indexOf(f)
+  const symbol=i===0?'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M4.9 14.1C3 13 2 11.4 2 9.4 2 5.9 5.5 3 10 3c3.7 0 6.9 2.1 7.7 5-5.2-.7-9.5 2.6-9.5 6.8l.1 1.1-1.4-.4L4 17z"/><path d="M19.8 19c1.4-.9 2.4-2.4 2.4-4.1 0-3.1-2.9-5.6-6.4-5.6-3.6 0-6.4 2.5-6.4 5.6s2.8 5.5 6.4 5.5c.9 0 1.6-.1 2.2-.4l2.6 1.3z"/><g fill="#fff"><circle cx="7" cy="8" r="1"/><circle cx="12" cy="8" r="1"/><circle cx="13.5" cy="14" r=".9"/><circle cx="18" cy="14" r=".9"/></g></svg>':
+    i===1?'支':i===2||i===3?'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round"><path d="M2.5 9 12 3l9.5 6H2.5ZM6 12v5m6-5v5m6-5v5M3 20h18"/></svg>':icon('Wallet')
+  return '<i aria-hidden="true" class="accountMark color'+i+'">'+symbol+'</i>'
+}
 function head(title){
   return '<header><span class="brandmark" aria-hidden="true"><i></i><i></i></span><h1>'+title+'</h1><span class="grow"></span>'+
     (screen==='import'?(demo?btn('exit','退出演示','tag'):''):monthControls()+(screen==='list'?ibtn('search','Search','搜索') : ''))+'</header>'
 }
 function render(){
-  const item=(k,ic,text)=>btn(k,icon(ic)+text,screen===k?'active':'')
-  nav.innerHTML='<div class="tabs">'+item('list','ReceiptText','明细')+item('stats','ChartPie','统计')+item('import','FileDown','导入')+item('more','CircleEllipsis','设置')+'</div>'+
-    '<button data-act="manual" class="add" aria-label="记一笔">'+icon('Plus')+'</button>'
+  const item=(k,ic,text)=>btn(k,(k==='more'?settingsIcon:icon(ic))+text,screen===k?'active':'')
+  nav.innerHTML='<div class="tabs">'+item('list','ReceiptText','明细')+item('stats','ChartPie','统计')+
+    '<button data-act="manual" class="add" aria-label="记一笔">'+icon('Plus')+'</button>'+
+    item('import','FileDown','导入')+item('more',null,'设置')+'</div>'
+  nav.querySelector('.active')?.setAttribute('aria-current','page')
   const animate=main.dataset.view!==screen
   main.dataset.view=screen
   main.innerHTML=screen==='import'?importView():home()
@@ -4356,34 +4428,36 @@ function accountLines(report,rows,period){
   const spent=new Map(Accounts.summary(rows).filter(g=>g.expense||g.refund).map(g=>[g.funding,g.expense-g.refund]))
   const keys=[...new Set([...Accounts.common,...current.keys(),...spent.keys()])].filter(f=>current.has(f)||spent.has(f))
   if(!keys.length)return ''
-  const lines=keys.map(f=>{
-    const item=current.get(f),i=Accounts.common.indexOf(f)
-    const title='<i class="accountDot color'+(i<0?4:i)+'"></i>'+e(Accounts.label(f))
+  const row=f=>{
+    const item=current.get(f)
+    const title=accountMark(f)+e(Accounts.label(f))
     const available=item?cash(item.value):'—'
     const net=spent.get(f)||0
     const value=masked?'••••':net<0?'+'+cash(-net):cash(net)
     return btn(spent.has(f)?'accountNet':'accountDetail','<span>'+title+'</span><b>'+available+'</b><b class="'+(net<0?'pos':'')+'">'+value+'</b>',
       'assetLine',f||unknown)
-  }).join('')
-  return '<div class="assetRows"><div class="assetLine assetHead"><span>账户</span><span>当前余额</span><span>'+period+'净支出</span></div>'+lines+'</div>'
+  }
+  const visible=keys.filter(f=>current.has(f)),other=keys.filter(f=>!current.has(f))
+  const extra=visible.length>=4&&other.length?'<details class="extraAccounts"><summary>其他扣款方式 · '+other.length+icon('ChevronRight')+'</summary>'+other.map(row).join('')+'</details>':other.map(row).join('')
+  return '<div class="assetRows"><div class="assetLine assetHead"><span>账户</span><span>当前余额</span><span>'+period+'净支出</span></div>'+visible.map(row).join('')+extra+'</div>'
 }
 function hero(rows,filtered=false){
   const t=totals(rows),period=month===nowMonth()?'本月':Number(month.slice(5))+'月'
   const overview=screen==='list'&&!filtered&&!source
   const report=overview?Accounts.report(book):null
   const has=!!report?.list.length
-  const title=has?'总收入 · 当前余额估算':filtered?'筛选后'+(names[kind]||'净支出'):period+'净支出'
+  const title=has?'总收入 · 余额估算':filtered?'筛选后'+(names[kind]||'净支出'):period+'净支出'
   const value=cash(has?report.sum:filtered&&kind&&kind!=='net'?sum(rows,kind):t.net)
   const display=value.replace(/(-?¥)/,'<span>$1</span>').replace(/(\.\d\d)$/,'<em>$1</em>')
   const zone=(text,n)=>'<div><span>'+text+'</span><b>'+cash(n)+'</b></div>'
   const size=value.length>13?' tiny':value.length>9?' long':''
-  const extra=!overview?zone('收入',t.income)+zone('结余',t.balance):has?zone(period+'净支出',t.net):
-    '<div><span>总收入</span>'+btn('photos','识别余额','link syncLink','balances')+'</div>'
-  return '<section class="summary"><div class="cap">'+title+ibtn('mask',masked?'EyeOff':'Eye',masked?'显示金额':'隐藏金额')+
+  const extra=!overview?zone('收入',t.income)+zone('结余',t.balance):has?zone(period+'净支出',t.net)+zone(period+'入账',t.income):
+    (book.rows.length?zone(period+'入账',t.income):'')+btn('photos',albumIcon+'识别余额','link syncLink','balances')
+  return '<section class="summary"><div class="snapshot">'+folds+'<div class="cap">'+title+ibtn('mask',masked?'EyeOff':'Eye',masked?'显示金额':'隐藏金额')+
     '<span class="grow"></span>'+(demo?btn('exit','退出演示','tag'):'')+
     (month!==nowMonth()?btn('thismonth','回到本月','todayLink'):'')+'</div>'+
-    '<div class="total'+size+'">'+display+'</div><div class="twocol">'+extra+btn('accounts',icon('Wallet')+'账户','openWallet')+'</div>'+
-    (overview?accountLines(report,rows,period):'')+trend(rows)+'</section>'
+    '<div class="total'+size+'">'+display+'</div><div class="twocol">'+extra+btn('accounts',icon('Wallet')+'账户','openWallet')+'</div></div>'+
+    (overview?accountLines(report,rows,period):'')+(screen==='stats'?trend(rows):'')+'</section>'
 }
 function trend(rows){
   const n=new Date(+month.slice(0,4),+month.slice(5),0).getDate(),days=Array(n).fill(0)
@@ -4404,6 +4478,7 @@ function inboxCard(){
   return btn('inbox','<span class="scan">'+icon('ScanText')+'</span><span class="grow"><b>有 '+count+' 笔待核对</b><small>'+e(sub)+'</small></span><strong>去核对'+icon('ChevronRight')+'</strong>','inboxcard')
 }
 function welcome(){
+  if(book.balances?.length)return '<section class="welcome">'+btn('photos',albumIcon+'<b>从相册导入账单</b>'+icon('ChevronRight'),'start')+'</section>'
   return '<section class="welcome">'+btn('photos',albumIcon+'<b>从相册导入</b>'+icon('ChevronRight'),'start')+
     btn('import',icon('FileDown')+'<b>导入第一份账单</b>'+icon('ChevronRight'),'start')+
     btn('demo','查看演示账本'+icon('ChevronRight'),'link demo')+'</section>'
@@ -4862,19 +4937,18 @@ function openAccounts(){
   const {list,sum,uncertain,unknown}=Accounts.report(book)
   const balances=new Map(list.map(b=>[b.funding,b]))
   const keys=[...new Set([...Accounts.common,...balances.keys()])]
-  const items=keys.map((f,i)=>{
+  const items=keys.map(f=>{
     const r=balances.get(f)
     const note=r?(r.timePrecision==='estimated'?'约 ':'')+r.date.slice(r.date.startsWith(today().slice(0,4))?5:0,16)+(r.uncertain?' · 时间重叠':''):''
-    return btn('editBalance','<i class="accountDot color'+i+'"></i><span class="grow">'+e(Accounts.label(f))+
+    return btn('editBalance',accountMark(f)+'<span class="grow">'+e(Accounts.label(f))+
       (note?'<small>'+e(note)+'</small>':'')+'</span>'+(r?'<b>'+cash(r.value)+'</b>':'<span class="muted">未录入</span>')+icon('ChevronRight'),'menuitem accountItem',f)
   }).join('')
   sheet('我的账户',(!demo&&book.balanceHints?.length?balancePrompt():'')+'<div class="walletTotal"><small>已录 '+list.length+' 个账户 · 当前估算合计</small><strong>'+
     (list.length?cash(sum):'—')+'</strong></div>'+
     (demo?'':btn('photos',albumIcon+' 从相册更新余额','primary full walletScan','balances'))+items+
     (list.length<Accounts.all.length?btn('editBalance',icon('Plus')+' 其他账户','link otherAccount'):'')+
-    (list.length?'<p class="subhint">从各账户余额时间起，按已记收支与退款估算。与所选月份无关。</p>':'')+
-    (unknown||uncertain?'<p class="banner warn">'+[unknown?unknown+' 笔账户未明确':'',uncertain?uncertain+' 笔与余额时间重叠':''].filter(Boolean).join('，')+'，未调整余额。</p>':'')+
-    (demo?'':'<p class="subhint">也可在余额页长按操作按钮。</p>'))
+    (list.length?'<p class="subhint">余额按上次更新后的收支估算，不随月份切换。</p>':'')+
+    (unknown||uncertain?'<p class="banner warn">'+[unknown?unknown+' 笔账户未明确':'',uncertain?uncertain+' 笔与余额时间重叠':''].filter(Boolean).join('，')+'，未调整余额。</p>':''))
 }
 function balanceAmount(id,cents){
   return '<input id="'+id+'" aria-label="余额（元）" type="text" inputmode="decimal" maxlength="13" placeholder="0.00" value="'+(cents==null?'':(cents/100).toFixed(2))+'">'
@@ -5142,10 +5216,13 @@ function feedback(s){
     s.skipped?s.skipped+' 行不完整':'',s.cacheHint].filter(Boolean)
 }
 function donePhotos(s){
-  const lines=feedback(s)
+  const lines=feedback(s).filter(t=>t!==s.balanceInfo)
   s.files=[]
   if(s.added||s.updated?.size){screen='list';reset();render();window.scrollTo(0,0)}
-  const summary='<div class="pack">'+icon('Check')+lines.map(t=>'<b>'+e(t)+'</b>').join('')+'</div>'
+  const balances=s.updated?.size||s.balanceSkipped
+  const summary=(balances?'<div class="walletTotal"><small>当前余额合计 · 估算</small><strong>'+cash(Accounts.report(book).sum)+'</strong></div>'+
+    '<p class="receiptNote">'+[s.updated.size?'已更新 '+s.updated.size+' 个账户':'',s.balanceSkipped?'已跳过 '+s.balanceSkipped+' 条较早或重复的余额':''].filter(Boolean).join('，')+'</p>':'')+
+    (lines.length?'<div class="pack resultNotes">'+(balances?'':icon('Check'))+lines.map(t=>'<b>'+e(t)+'</b>').join('')+'</div>':'')
   sheet('导入结果',summary+updatedBalances(s)+btn('close','完成','primary full')+
     (s.bad.length?btn('photoRetry','重新选图','link full'):''))
 }
@@ -5166,6 +5243,9 @@ async function routePhotos(s){
   const plan=Accounts.plan(nextBills,s.balances)
   const result=Accounts.apply(nextBills,plan.auto)
   const next=result.book
+  // 选中已经导过的图时，结果里仍列出对应账户的当前余额，不拿旧截图覆盖它。
+  const pendingRows=new Set(plan.review)
+  s.kept=new Set(s.balances.filter(r=>r.funding&&!pendingRows.has(r)).map(r=>r.funding))
   s.balances=plan.review
   s.balanceSkipped=plan.skipped+result.skipped+result.duplicate
   s.updated=new Set(result.updates.map(r=>r.funding))
@@ -5189,11 +5269,12 @@ async function routePhotos(s){
   nextPhotoReview(s)
 }
 function updatedBalances(s){
-  if(!s.updated?.size)return ''
-  const rows=Accounts.report(book).list.filter(r=>s.updated.has(r.funding))
+  if(!s.updated?.size&&!s.kept?.size)return ''
+  const rows=Accounts.report(book).list.filter(r=>s.updated.has(r.funding)||s.kept?.has(r.funding))
+  if(!rows.length)return ''
   return '<div class="balanceResult">'+rows.map(r=>{
-    const color=Accounts.common.indexOf(r.funding)
-    return '<div><i class="accountDot color'+color+'"></i><span>'+e(Accounts.label(r.funding))+'</span><b>'+cash(r.value)+'</b></div>'
+    const kept=s.updated.has(r.funding)?'':'<small>已保留</small>'
+    return '<div>'+accountMark(r.funding)+'<span>'+e(Accounts.label(r.funding))+'</span>'+kept+'<b>'+cash(r.value)+'</b></div>'
   }).join('')+'</div>'
 }
 function balanceFeedback(s){
@@ -5463,7 +5544,8 @@ async function commit(){
 function options(){
   const smart=demo?'':'<label class="switchline"><span><b>智能入账</b><small>明确的收支自动记，余额单独更新</small></span><input type="checkbox" role="switch" id="smartCapture" '+(book.smartCapture===false?'':'checked')+'></label>'
   sheet('设置',smart+menu('quick','Phone','操作按钮记账')+
-    (demo?menu('exit','LogOut','退出演示'):menu('backup','Download','导出备份')+menu('recover','FileUp','恢复备份')+menu('csv','Table2','导出 CSV')+menu('demo','List','演示账本')))
+    (demo?menu('exit','LogOut','退出演示'):menu('backup','Download','导出备份')+menu('recover','FileUp','恢复备份')+menu('csv','Table2','导出 CSV')+menu('demo','List','演示账本'))+
+    '<small class="version">合账 0.9.0</small>')
   if(!demo)by('smartCapture').onchange=ev=>{
     const on=ev.target.checked
     save({...book,smartCapture:on},on?'已开启智能入账':'新账将先核对，重复记录仍会跳过').catch(error)

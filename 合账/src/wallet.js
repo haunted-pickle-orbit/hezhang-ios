@@ -33,19 +33,18 @@ function openAccounts(){
   const {list,sum,uncertain,unknown}=Accounts.report(book)
   const balances=new Map(list.map(b=>[b.funding,b]))
   const keys=[...new Set([...Accounts.common,...balances.keys()])]
-  const items=keys.map((f,i)=>{
+  const items=keys.map(f=>{
     const r=balances.get(f)
     const note=r?(r.timePrecision==='estimated'?'约 ':'')+r.date.slice(r.date.startsWith(today().slice(0,4))?5:0,16)+(r.uncertain?' · 时间重叠':''):''
-    return btn('editBalance','<i class="accountDot color'+i+'"></i><span class="grow">'+e(Accounts.label(f))+
+    return btn('editBalance',accountMark(f)+'<span class="grow">'+e(Accounts.label(f))+
       (note?'<small>'+e(note)+'</small>':'')+'</span>'+(r?'<b>'+cash(r.value)+'</b>':'<span class="muted">未录入</span>')+icon('ChevronRight'),'menuitem accountItem',f)
   }).join('')
   sheet('我的账户',(!demo&&book.balanceHints?.length?balancePrompt():'')+'<div class="walletTotal"><small>已录 '+list.length+' 个账户 · 当前估算合计</small><strong>'+
     (list.length?cash(sum):'—')+'</strong></div>'+
     (demo?'':btn('photos',albumIcon+' 从相册更新余额','primary full walletScan','balances'))+items+
     (list.length<Accounts.all.length?btn('editBalance',icon('Plus')+' 其他账户','link otherAccount'):'')+
-    (list.length?'<p class="subhint">从各账户余额时间起，按已记收支与退款估算。与所选月份无关。</p>':'')+
-    (unknown||uncertain?'<p class="banner warn">'+[unknown?unknown+' 笔账户未明确':'',uncertain?uncertain+' 笔与余额时间重叠':''].filter(Boolean).join('，')+'，未调整余额。</p>':'')+
-    (demo?'':'<p class="subhint">也可在余额页长按操作按钮。</p>'))
+    (list.length?'<p class="subhint">余额按上次更新后的收支估算，不随月份切换。</p>':'')+
+    (unknown||uncertain?'<p class="banner warn">'+[unknown?unknown+' 笔账户未明确':'',uncertain?uncertain+' 笔与余额时间重叠':''].filter(Boolean).join('，')+'，未调整余额。</p>':''))
 }
 function balanceAmount(id,cents){
   return '<input id="'+id+'" aria-label="余额（元）" type="text" inputmode="decimal" maxlength="13" placeholder="0.00" value="'+(cents==null?'':(cents/100).toFixed(2))+'">'

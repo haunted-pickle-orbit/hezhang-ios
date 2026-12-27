@@ -1,4 +1,4 @@
-// 四张手机首页均在内存中绘制。使用合账网页的本机模型和相册入口，不接触真实账户或截图。
+// 两组手机首页均在内存中绘制。使用合账网页的本机模型和相册入口，不接触真实账户或截图。
 const assert=require('node:assert/strict')
 const path=require('node:path')
 const {pathToFileURL}=require('node:url')
@@ -10,13 +10,24 @@ const samples=[
   {account:'农业银行',title:'中国农业银行',amount:'1,536.82',theme:'#007e72'},
   {account:'工商银行',title:'中国工商银行',amount:'2,674.35',theme:'#bb2f36'}
 ]
-const expected={'零钱':31647,'余额':28463,'农业银行':153682,'工商银行':267435}
+const basic={samples,expected:{'零钱':31647,'余额':28463,'农业银行':153682,'工商银行':267435},total:'4,812.27'}
+const detailed={
+  samples:[
+    {account:'零钱',title:'服务',amount:'68.42',theme:'#22a465',layout:'dark'},
+    {account:'余额',title:'余额',amount:'0.00',theme:'#1777ed',layout:'history'},
+    {account:'农业银行',title:'我的账户',amount:'386.25',theme:'#087764',layout:'debit'},
+    {account:'工商银行',title:'余额查询服务',amount:'0.86',theme:'#c44448',layout:'notice'}
+  ],
+  expected:{'零钱':6842,'余额':0,'农业银行':38625,'工商银行':86},total:'455.53'
+}
 
-async function pictures(page){
-  const strings=await page.evaluate(data=>data.map(({account,title,amount,theme})=>{
+async function pictures(page,batch){
+  const strings=await page.evaluate(data=>data.map(({account,title,amount,theme,layout})=>{
     const c=document.createElement('canvas')
     c.width=1284;c.height=2778
-    const g=c.getContext('2d'),ink='#19222d',muted='#667283',white='#fff'
+    const dark=layout==='dark'
+    const g=c.getContext('2d'),ink=dark?'#eeeeee':'#19222d',muted=dark?'#b3b3b3':'#667283',white='#fff'
+    const panel=dark?'#1e1e1e':white
     function box(x,y,w,h,fill,r=30){
       g.beginPath();g.roundRect(x,y,w,h,r);g.fillStyle=fill;g.fill()
     }
@@ -41,10 +52,12 @@ async function pictures(page){
         box(x-28,2538,56,56,color,17);label(s,x,2650,42,'center',color)
       })
     }
-    box(0,0,1284,2778,'#f2f4f7',0)
-    label('09:41',155,85,48,'center',ink,600)
-    label('5G',1035,85,40);box(1115,64,92,40,ink,11)
-    label(title,642,224,56,'center',ink,600)
+    box(0,0,1284,2778,dark?'#101010':'#f2f4f7',0)
+    if(layout==='history')box(0,0,1284,640,theme,0)
+    const header=layout==='history'?white:ink
+    label('09:41',155,85,48,'center',header,600)
+    label('5G',1035,85,40,'center',header);box(1115,64,92,40,header,11)
+    label(title,642,224,56,'center',header,600)
     if(account==='零钱'){
       box(34,351,1216,538,theme,37)
       // 微信服务页没有“零钱”标签。收付款是与钱包并列的按钮，金额只显示在钱包下方。
@@ -55,16 +68,68 @@ async function pictures(page){
       }
       label('收付款',336,658,57,'center',white)
       label('钱包',948,658,57,'center',white)
-      label('￥'+amount,948,770,58,'center',white)
-      box(34,939,1216,425,white)
+      label('￥'+amount,948,770,58,'center',dark?'#a6e6c2':white)
+      box(34,939,1216,425,panel)
       label('金融理财',89,1016,45,'left',muted)
       grid(['信用卡还款','理财通','保险服务'],1158,3)
-      box(34,1413,1216,664,white)
+      box(34,1413,1216,664,panel)
       label('生活服务',89,1490,45,'left',muted)
       grid(['手机充值','生活缴费','城市服务','医疗健康','出行服务','公益'],1630,3)
-      box(34,2127,1216,405,white)
+      box(34,2127,1216,405,panel)
       label('交通出行',89,2205,45,'left',muted)
       grid(['打车出行','火车票','酒店'],2332,3)
+    }else if(layout==='history'){
+      // 没有“支付宝”字样。页面下方是旧流水，不能用其中任一非零金额替代顶部零余额。
+      box(40,350,1204,1110,white)
+      label('资金安全有保障',642,425,44,'center',theme)
+      label('可用余额（元）',642,586,50)
+      label(amount,642,748,118,'center',ink,600)
+      box(82,1000,535,165,'#f7f8fa',82);box(667,1000,535,165,theme,82)
+      label('提现',350,1082,56);label('充值',935,1082,56,'center',white)
+      label('余额青春版 全新升级',218,1350,50,'left')
+      label('去体验',1100,1350,43,'center',theme)
+      box(40,1490,1204,315,white)
+      grid(['转账','银行卡','亲情卡','生活费','小荷包'],1608,5)
+      box(40,1860,1204,832,white)
+      label('余额变动明细',86,1940,52,'left',ink,600)
+      label('全部',1160,1940,44,'right',muted)
+      const history=[
+        ['余额宝-自动转入','-36.00','2026-05-20 14:32:10','0.00'],
+        ['收钱码收款','+36.00','2026-05-20 14:32:09','36.00'],
+        ['余额宝-自动转入','-12.00','2026-05-12 10:18:35','0.00']
+      ]
+      history.forEach(([name,value,date,balance],i)=>{
+        const y=2090+i*219
+        label(name,120,y,48,'left');label(value,1182,y,52,'right',value.startsWith('+')?'#e8801a':ink)
+        label(date,120,y+80,40,'left',muted);label('余额 '+balance+'元',1182,y+80,40,'right',muted)
+      })
+    }else if(layout==='debit'){
+      // 没有银行全称，广告内有其他数字，真正的可用余额在借记卡区域。
+      box(50,348,1184,342,'#daf5ec')
+      label('我是您的掌银助手',95,455,56,'left',theme,600)
+      label('本月累计',820,425,37,'left',theme)
+      label('8,134.60',820,490,43,'left',theme)
+      label('看看这个月钱都花在哪儿了',95,568,42,'left',theme)
+      label('【广告】',1190,638,36,'right',muted)
+      label('借记卡',56,795,61,'left',ink,600)
+      box(52,935,1180,588,white)
+      label('I类 0000 **** 1111',100,1035,53,'left')
+      label('查看/分享',790,1035,42,'center',theme);label('设置别名',1050,1035,48)
+      label('人民币可用余额：',107,1195,48,'left');label(amount,531,1195,78,'left',ink,600)
+      label('详情',1128,1298,46,'center',theme)
+      for(const [i,name] of ['查询明细','我要转账','活钱理财'].entries())label(name,249+i*393,1450,50)
+      label('信用卡',56,1620,61,'left',ink,600)
+      box(52,1730,1180,476,white)
+      label('一键办卡',642,1850,57);label('积分、权益、活动、优惠',642,1954,44,'center',muted)
+      label('立即申请',642,2129,51)
+    }else if(layout==='notice'){
+      box(52,376,1180,611,theme,33)
+      label('工商银行',217,482,58,'left',white,600)
+      label('**** 2222',1160,482,52,'right',white)
+      label('余额',113,701,49,'left',white);label('￥'+amount,1160,701,77,'right',white,600)
+      label('明细查询',366,899,46,'center',white);label('余额变动提醒',956,899,46,'center',white)
+      label('余额变动短信提醒',80,1215,47,'left')
+      label('本服务由中国工商银行提供',642,2560,43,'center',muted)
     }else if(account==='余额'){
       label('明细',1145,224,46)
       box(36,350,1212,688,white)
@@ -101,7 +166,7 @@ async function pictures(page){
     }
     box(432,2724,420,16,ink,8)
     return c.toDataURL('image/png').split(',')[1]
-  }),samples)
+  }),batch.samples)
   return strings.map((s,i)=>({name:'wallet-'+i+'.png',mimeType:'image/png',buffer:Buffer.from(s,'base64')}))
 }
 
@@ -123,16 +188,20 @@ async function diagnostics(){
 }
 ;(async()=>{
   browser=await chromium.launch({channel:'chrome',headless:true})
-  p=await browser.newPage({viewport:{width:428,height:926},deviceScaleFactor:1,isMobile:true,hasTouch:true})
-  p.setDefaultTimeout(9000)
   const errors=[],external=[]
-  p.on('pageerror',e=>errors.push(e.message))
-  p.on('request',r=>{if(!/^(file|blob|data):/.test(r.url()))external.push(r.url())})
-  await p.clock.setFixedTime(new Date('2026-06-14T12:00:00Z'))
-  await p.goto(pathToFileURL(project('合账.html')).href)
-  files=await pictures(p)
+  // 各组使用隔离的空账本，避免已有余额的时间校验影响自动填充测试。
+  async function openBook(batch){
+    if(p)await p.close()
+    p=await browser.newPage({viewport:{width:428,height:926},deviceScaleFactor:1,isMobile:true,hasTouch:true})
+    p.setDefaultTimeout(9000)
+    p.on('pageerror',e=>errors.push(e.message))
+    p.on('request',r=>{if(!/^(file|blob|data):/.test(r.url()))external.push(r.url())})
+    await p.clock.setFixedTime(new Date('2026-06-14T12:00:00Z'))
+    await p.goto(pathToFileURL(project('合账.html')).href)
+    files=await pictures(p,batch)
+  }
   const action=name=>p.locator('[data-act="'+name+'"]:visible').first()
-  async function scan(first){
+  async function scan(batch,first){
     if(first)await p.locator('#nav [data-act="import"]').click()
     else await action('accounts').click()
     const trigger=first?action('photos'):p.locator('#sheet [data-act="photos"]')
@@ -144,30 +213,32 @@ async function diagnostics(){
       await p.locator('#modelFile').setInputFiles(project('ocr','hezhang-ocr-v1.zip'))
     }
     const title=p.locator('#sheet-title:visible')
-    await title.filter({hasText:/^(导入结果|核对账单|核对余额|没有识别出账单|请检查)$/}).waitFor({timeout:120000})
+    await title.filter({hasText:/^(导入结果|核对账单|核对余额|没有识别出账单|没有读到余额|请检查)$/}).waitFor({timeout:120000})
     const message=await p.locator('#sheet').innerText()
     assert.equal(await title.innerText(),'导入结果',message)
     const book=await p.evaluate(()=>BookStore.read())
     assert.equal(book.rows.length,0,'余额页不能新增收支流水')
     assert.equal(book.history.length,0,'余额页不能生成收支批次')
     assert.equal(book.balances?.length,4,message)
-    assert.deepEqual(Object.fromEntries(book.balances.map(b=>[b.funding,b.cents])),expected)
+    assert.deepEqual(Object.fromEntries(book.balances.map(b=>[b.funding,b.cents])),batch.expected)
     assert.equal(await p.locator('#photoRows').count(),0,'服务页不能变成支出草稿')
     assert.match(message,first?/已更新 4 个账户/:/已跳过 4 条.*余额/)
-    if(first){
-      const summary=p.locator('#sheet .balanceResult')
-      assert.equal(await summary.locator('b').count(),4)
-      for(const sample of samples)assert.ok((await summary.innerText()).includes('¥'+sample.amount))
-      assert.match(message,/4,812\.27/)
-    }
+    const summary=p.locator('#sheet .balanceResult')
+    assert.equal(await summary.locator('b').count(),4)
+    assert.equal(await summary.getByText('已保留').count(),first?0:4)
+    for(const sample of batch.samples)assert.ok((await summary.innerText()).includes('¥'+sample.amount))
+    assert.ok(message.includes('¥'+batch.total),message)
     await action('close').click()
     await p.locator('#sheet').waitFor({state:'hidden'})
+    assert.equal(await p.locator('.total').innerText(),'¥'+batch.total)
+    assert.equal(await p.locator('.assetRows button.assetLine').count(),4)
     return book
   }
-  const initial=await scan(true)
-  assert.equal(await p.locator('.total').innerText(),'¥4,812.27')
-  assert.equal(await p.locator('.assetRows button.assetLine').count(),4)
-  const repeated=await scan(false)
+  await openBook(detailed)
+  await scan(detailed,true)
+  await openBook(basic)
+  const initial=await scan(basic,true)
+  const repeated=await scan(basic,false)
   assert.deepEqual(repeated,initial)
   // 以下只替换读图输出，确保识别不足时页面预填且不提前修改账本。
   await p.evaluate(()=>{
@@ -194,7 +265,7 @@ async function diagnostics(){
   await p.evaluate(()=>{LocalOCR.read=window.testRead;delete window.testRead})
   assert.deepEqual(errors,[])
   assert.deepEqual(external,[])
-  console.log('微信服务、支付宝余额、农行与工行四张手机比例合成图识别正确，无收支，重复导入四张均跳过。')
+  console.log('两组共八张账户首页合成图均已自动填充，合计正确，无新增流水，基础组重复导入四张均跳过。')
 })().catch(async err=>{
   console.error(err)
   process.exitCode=1

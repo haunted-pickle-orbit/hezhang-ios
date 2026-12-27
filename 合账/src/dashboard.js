@@ -1,12 +1,34 @@
 const albumIcon='<svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="3" width="16" height="15" rx="3"/><path d="M2.5 7v10a4 4 0 004 4h11M6 15l4-4 3 3 4-5 4 5"/><circle cx="11" cy="7.5" r="1.25"/></svg>'
+const settingsIcon='<svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" stroke-linejoin="round" fill="none"><path d="m10 2 4 0 .8 2.5 2 1.2 2.6-.6 2 3.5-1.8 2V13l1.8 2.2-2 3.5-2.6-.5-2 1.2L14 22h-4l-.8-2.6-2-1.2-2.6.5-2-3.5L4.4 13v-2.4l-1.8-2 2-3.5 2.6.6 2-1.2z"/><circle cx="12" cy="12" r="3.3"/></svg>'
+// 装饰只在汇总区右侧，金额与日期始终用原生文本。
+const folds=`<svg class="folds" aria-hidden="true" viewBox="0 0 240 160" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="aqua" x1=".25" y1="1" x2=".9" y2="0"><stop stop-color="#fff"/><stop offset=".55" stop-color="#97e5ff"/><stop offset="1" stop-color="#6d9dff"/></linearGradient>
+    <linearGradient id="blue" x1=".2" y1=".6" x2=".95" y2="0"><stop stop-color="#eff9ff"/><stop offset=".46" stop-color="#96ceff"/><stop offset=".78" stop-color="#4d85ff"/><stop offset="1" stop-color="#6089ff"/></linearGradient>
+    <linearGradient id="glass" x1=".25" y1="1" x2=".96" y2=".14"><stop stop-color="#fff"/><stop offset=".72" stop-color="#daf4ff"/><stop offset="1" stop-color="#a0cfff"/></linearGradient>
+  </defs>
+  <path fill="url(#aqua)" d="M5 128C146 99 114 -30 254 -14V168H5Z"/>
+  <path fill="url(#blue)" d="M0 120C134 125 113 -4 245 8V170H0Z"/>
+  <path fill="url(#glass)" d="M0 95C154 168 138 3 260 45V170H0Z"/>
+  <path fill="url(#aqua)" d="M61 136C147 82 165 135 249 21V164H61Z"/>
+  <path fill="url(#glass)" d="M0 143C153 93 154 161 258 54V165H0Z"/>
+</svg>`
+function accountMark(f){
+  const i=Accounts.common.indexOf(f)
+  const symbol=i===0?'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M4.9 14.1C3 13 2 11.4 2 9.4 2 5.9 5.5 3 10 3c3.7 0 6.9 2.1 7.7 5-5.2-.7-9.5 2.6-9.5 6.8l.1 1.1-1.4-.4L4 17z"/><path d="M19.8 19c1.4-.9 2.4-2.4 2.4-4.1 0-3.1-2.9-5.6-6.4-5.6-3.6 0-6.4 2.5-6.4 5.6s2.8 5.5 6.4 5.5c.9 0 1.6-.1 2.2-.4l2.6 1.3z"/><g fill="#fff"><circle cx="7" cy="8" r="1"/><circle cx="12" cy="8" r="1"/><circle cx="13.5" cy="14" r=".9"/><circle cx="18" cy="14" r=".9"/></g></svg>':
+    i===1?'支':i===2||i===3?'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round"><path d="M2.5 9 12 3l9.5 6H2.5ZM6 12v5m6-5v5m6-5v5M3 20h18"/></svg>':icon('Wallet')
+  return '<i aria-hidden="true" class="accountMark color'+i+'">'+symbol+'</i>'
+}
 function head(title){
   return '<header><span class="brandmark" aria-hidden="true"><i></i><i></i></span><h1>'+title+'</h1><span class="grow"></span>'+
     (screen==='import'?(demo?btn('exit','退出演示','tag'):''):monthControls()+(screen==='list'?ibtn('search','Search','搜索') : ''))+'</header>'
 }
 function render(){
-  const item=(k,ic,text)=>btn(k,icon(ic)+text,screen===k?'active':'')
-  nav.innerHTML='<div class="tabs">'+item('list','ReceiptText','明细')+item('stats','ChartPie','统计')+item('import','FileDown','导入')+item('more','CircleEllipsis','设置')+'</div>'+
-    '<button data-act="manual" class="add" aria-label="记一笔">'+icon('Plus')+'</button>'
+  const item=(k,ic,text)=>btn(k,(k==='more'?settingsIcon:icon(ic))+text,screen===k?'active':'')
+  nav.innerHTML='<div class="tabs">'+item('list','ReceiptText','明细')+item('stats','ChartPie','统计')+
+    '<button data-act="manual" class="add" aria-label="记一笔">'+icon('Plus')+'</button>'+
+    item('import','FileDown','导入')+item('more',null,'设置')+'</div>'
+  nav.querySelector('.active')?.setAttribute('aria-current','page')
   const animate=main.dataset.view!==screen
   main.dataset.view=screen
   main.innerHTML=screen==='import'?importView():home()
@@ -61,34 +83,36 @@ function accountLines(report,rows,period){
   const spent=new Map(Accounts.summary(rows).filter(g=>g.expense||g.refund).map(g=>[g.funding,g.expense-g.refund]))
   const keys=[...new Set([...Accounts.common,...current.keys(),...spent.keys()])].filter(f=>current.has(f)||spent.has(f))
   if(!keys.length)return ''
-  const lines=keys.map(f=>{
-    const item=current.get(f),i=Accounts.common.indexOf(f)
-    const title='<i class="accountDot color'+(i<0?4:i)+'"></i>'+e(Accounts.label(f))
+  const row=f=>{
+    const item=current.get(f)
+    const title=accountMark(f)+e(Accounts.label(f))
     const available=item?cash(item.value):'—'
     const net=spent.get(f)||0
     const value=masked?'••••':net<0?'+'+cash(-net):cash(net)
     return btn(spent.has(f)?'accountNet':'accountDetail','<span>'+title+'</span><b>'+available+'</b><b class="'+(net<0?'pos':'')+'">'+value+'</b>',
       'assetLine',f||unknown)
-  }).join('')
-  return '<div class="assetRows"><div class="assetLine assetHead"><span>账户</span><span>当前余额</span><span>'+period+'净支出</span></div>'+lines+'</div>'
+  }
+  const visible=keys.filter(f=>current.has(f)),other=keys.filter(f=>!current.has(f))
+  const extra=visible.length>=4&&other.length?'<details class="extraAccounts"><summary>其他扣款方式 · '+other.length+icon('ChevronRight')+'</summary>'+other.map(row).join('')+'</details>':other.map(row).join('')
+  return '<div class="assetRows"><div class="assetLine assetHead"><span>账户</span><span>当前余额</span><span>'+period+'净支出</span></div>'+visible.map(row).join('')+extra+'</div>'
 }
 function hero(rows,filtered=false){
   const t=totals(rows),period=month===nowMonth()?'本月':Number(month.slice(5))+'月'
   const overview=screen==='list'&&!filtered&&!source
   const report=overview?Accounts.report(book):null
   const has=!!report?.list.length
-  const title=has?'总收入 · 当前余额估算':filtered?'筛选后'+(names[kind]||'净支出'):period+'净支出'
+  const title=has?'总收入 · 余额估算':filtered?'筛选后'+(names[kind]||'净支出'):period+'净支出'
   const value=cash(has?report.sum:filtered&&kind&&kind!=='net'?sum(rows,kind):t.net)
   const display=value.replace(/(-?¥)/,'<span>$1</span>').replace(/(\.\d\d)$/,'<em>$1</em>')
   const zone=(text,n)=>'<div><span>'+text+'</span><b>'+cash(n)+'</b></div>'
   const size=value.length>13?' tiny':value.length>9?' long':''
-  const extra=!overview?zone('收入',t.income)+zone('结余',t.balance):has?zone(period+'净支出',t.net):
-    '<div><span>总收入</span>'+btn('photos','识别余额','link syncLink','balances')+'</div>'
-  return '<section class="summary"><div class="cap">'+title+ibtn('mask',masked?'EyeOff':'Eye',masked?'显示金额':'隐藏金额')+
+  const extra=!overview?zone('收入',t.income)+zone('结余',t.balance):has?zone(period+'净支出',t.net)+zone(period+'入账',t.income):
+    (book.rows.length?zone(period+'入账',t.income):'')+btn('photos',albumIcon+'识别余额','link syncLink','balances')
+  return '<section class="summary"><div class="snapshot">'+folds+'<div class="cap">'+title+ibtn('mask',masked?'EyeOff':'Eye',masked?'显示金额':'隐藏金额')+
     '<span class="grow"></span>'+(demo?btn('exit','退出演示','tag'):'')+
     (month!==nowMonth()?btn('thismonth','回到本月','todayLink'):'')+'</div>'+
-    '<div class="total'+size+'">'+display+'</div><div class="twocol">'+extra+btn('accounts',icon('Wallet')+'账户','openWallet')+'</div>'+
-    (overview?accountLines(report,rows,period):'')+trend(rows)+'</section>'
+    '<div class="total'+size+'">'+display+'</div><div class="twocol">'+extra+btn('accounts',icon('Wallet')+'账户','openWallet')+'</div></div>'+
+    (overview?accountLines(report,rows,period):'')+(screen==='stats'?trend(rows):'')+'</section>'
 }
 function trend(rows){
   const n=new Date(+month.slice(0,4),+month.slice(5),0).getDate(),days=Array(n).fill(0)
@@ -109,6 +133,7 @@ function inboxCard(){
   return btn('inbox','<span class="scan">'+icon('ScanText')+'</span><span class="grow"><b>有 '+count+' 笔待核对</b><small>'+e(sub)+'</small></span><strong>去核对'+icon('ChevronRight')+'</strong>','inboxcard')
 }
 function welcome(){
+  if(book.balances?.length)return '<section class="welcome">'+btn('photos',albumIcon+'<b>从相册导入账单</b>'+icon('ChevronRight'),'start')+'</section>'
   return '<section class="welcome">'+btn('photos',albumIcon+'<b>从相册导入</b>'+icon('ChevronRight'),'start')+
     btn('import',icon('FileDown')+'<b>导入第一份账单</b>'+icon('ChevronRight'),'start')+
     btn('demo','查看演示账本'+icon('ChevronRight'),'link demo')+'</section>'

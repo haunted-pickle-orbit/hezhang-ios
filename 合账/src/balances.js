@@ -30,7 +30,8 @@
   // OCR 有时把固定标题和金额小数部分切成多行。只拼已知词、标点和单位，绝不把相邻两串数字连成金额。
   const splitWords = new RegExp([
     '收付款','钱包','我的零钱','零钱通','零钱','余额宝','余额','支付宝','工商银行','农业银行','金穗借记卡','工银灵通卡',
-    '牡丹灵通卡','借记卡','储蓄卡','人民币','可用','账户','活期','总金额','持有金额','昨日收益'
+    '牡丹灵通卡','借记卡','储蓄卡','人民币','可用','账户','活期','总金额','持有金额','昨日收益',
+    '掌银助手','查询服务','明细查询','提现','充值','广告'
   ].map(word=>word.split('').join('\\n?')).join('|'),'g')
   function ocrLines(normalized) {
     const packed=normalized.split(/\n+/).map(v=>v.replace(/(20\d\d[年./-]\d\d?[月./-]\d\d?日?)\s+(?=\d\d?:)/,'$1T')
@@ -81,13 +82,44 @@
   // 横排功能栏不改变当前卡片。独立“信用卡”“贷款”标题仍然切断借记账户归属。
   const accountMenu = /^(?:扫一扫|转账|汇款|存款|理财通?|贷款|信用卡(?:还款)?|银行卡|基金|保险|生活缴费|养老金|账户管理|我的账户|更多|全部|首页|生活|我的|收付款|支付分|亲属卡|保障|客服|服务|交易记录|快捷支付)+$/
   const mixedMenu = s=>/信用卡|贷款/.test(s)&&/转账|理财|存款|基金|生活缴费|收付款/.test(s)&&accountMenu.test(s)
+  // 只有定位到账户面板才按页面分区。普通动账通知仍交给流水识别，不从历史交易反推余额。
+  function accountArea(lines) {
+    const body=lines.join('\n'),compact=lines.join('')
+    const overview=body.split(/余额\s*变\s*动\s*明\s*细/,1)[0]
+    const header=overview.replace(/\n/g,'')
+    if(/可用余额/.test(header)&&/提现/.test(header)&&/充值/.test(header)&&
+       /支付宝|余额青春版|小荷包|亲情卡生活费/.test(header)&&
+       !/微信|零钱|银行(?!卡)|储蓄卡|借记卡|余额宝|信用卡|花呗|借呗|贷款/.test(header)){
+      // 支付宝的页面标题只有「余额」。忽略底部历史流水，即使顶部余额为零或已隐藏。
+      const panel=overview.replace(/(^|余额|有保障[>›»〉》→]*)(可用余额(?:\s*\(元\))?)[◎◉⊙]?/m,'$1\n$2')
+      return ['支付宝',...panel.split('\n').filter(Boolean)]
+    }
+    if(/余额查询服务/.test(compact)&&/工商银行/.test(compact)&&/明细查询|本服务由(?:中国)?工商银行提供/.test(compact)){
+      // 查询服务中的提醒是设置入口，不是「余额变动」推送。
+      return body.replace(/余额\s*变\s*动\s*(?:短\s*信\s*)?提\s*醒/g,'提醒设置')
+        .replace(/查询服务[☆★.·…]*(?=(?:中国)?工商银行)/,'查询服务\n')
+        .replace(/(\d)(?=目?明细查询|提醒设置)/g,'$1\n').split('\n')
+    }
+    // 农行「我的账户」不一定有银行全称。掌银助手和账户控件共同确认归属，卡号不参与判断。
+    if(/我的账户.{0,100}掌银助手.{0,240}借记卡.{0,150}人民币可用余额/.test(compact)&&
+       /查看\/?分享|设置别名|活钱理财|时时付/.test(compact)&&
+       !/银行(?!卡)|[工建招中交]行|微信|支付宝/.test(compact.replace(/农业银行/g,''))){
+      return body.replace(/掌银助手[\s\S]{0,240}?广告[】\]]?(?=\s*借记卡)/,'')
+        .replace('借记卡','\n农业银行\n借记卡')
+        .replace(/人民币\s*可用余额/g,'\n人民币可用余额')
+        .replace(/(\d)(?=详情|查询明细|时时付|信用卡)/g,'$1\n')
+        .split('\n').filter(Boolean)
+    }
+    return lines
+  }
   function prepare(text) {
     if (typeof text!=='string'||!text.trim()||text.length>40000) return null
     const normalized = text.normalize('NFKC').replace(/[\u200b-\u200f\ufeff]/g,'')
       .replace(/\r\n?/g,'\n').replace(/零[ \t]*钱(?:[ \t]*通)?|余[ \t]*额[ \t]*宝/g,m=>m.replace(/\s/g,''))
       .replace(/[\t ]+(?=(?:微信)?零钱通?|支付宝余额|余额宝|(?:中国)?(?:工商|农业|建设|招商|交通)银行|(?:昨日|累计)收益|(?:花呗|借呗|可用额度))/g,'\n')
       .replace(/([\d元])[\t ]+(?=(?:账户|可用)?余额|(?:储蓄卡|借记卡)[(])/g,'$1\n')
-    return ocrLines(normalized)
+    const source=ocrLines(normalized)
+    return {source,lines:accountArea(source)}
   }
   function transactionPage(lines) {
     const body = lines.join('\n'), compact = lines.join('')
@@ -105,11 +137,11 @@
           !excluded.test(line) && !excluded.test(lines[i-1]||''))
   }
   function isTransactionScreen(text) {
-    const lines=prepare(text)
+    const lines=prepare(text)?.lines
     return !!lines&&transactionPage(lines)
   }
   function isAccountScreen(text) {
-    const lines=prepare(text)
+    const lines=prepare(text)?.lines
     if(!lines||transactionPage(lines))return false
     const compact=lines.join('')
     return servicePair.test(compact) || /我的零钱|零钱通|微信零钱|微信钱包|余额宝|账户总览|我的账户|我的银行卡|银行卡详情|账户详情|总资产|资产总额/.test(compact) ||
@@ -137,11 +169,12 @@
   }
 
   function parse(text,now=new Date(),allowUnknown=false) {
-    const lines=prepare(text)
-    if (!lines) return null
+    const page=prepare(text)
+    if (!page) return null
+    const {lines,source}=page
     const compact = lines.join('')
     if (!/零钱|钱包|余额|储蓄卡|借记卡|灵通卡|可用金额/.test(compact)||transactionPage(lines)) return null
-    const privacy = compact.replace(/20\d\d[年./-]\d\d?[月./-]\d\d?日?\d\d?:\d\d(?::\d\d)?/g,'')
+    const privacy = source.join('').replace(/20\d\d[年./-]\d\d?[月./-]\d\d?日?T?\d\d?:\d\d(?::\d\d)?/g,'')
     if (/验证码|校验码|动态口令|支付密码|登录密码|取款密码|安全码|身份证|密码验证|OTP|CVV|CVC|[\w.+-]+@[\w.-]+\.\w+/i.test(privacy) ||
         /\d{11,}/.test(privacy.replace(/[-‐‑–—]/g,''))) {
       throw Error('发现敏感信息。请遮住完整号码和验证信息，只保留账户类型及余额。')

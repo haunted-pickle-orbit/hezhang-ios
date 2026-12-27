@@ -290,7 +290,8 @@ async function commit(){
 function options(){
   const smart=demo?'':'<label class="switchline"><span><b>智能入账</b><small>明确的收支自动记，余额单独更新</small></span><input type="checkbox" role="switch" id="smartCapture" '+(book.smartCapture===false?'':'checked')+'></label>'
   sheet('设置',smart+menu('quick','Phone','操作按钮记账')+
-    (demo?menu('exit','LogOut','退出演示'):menu('backup','Download','导出备份')+menu('recover','FileUp','恢复备份')+menu('csv','Table2','导出 CSV')+menu('demo','List','演示账本')))
+    (demo?menu('exit','LogOut','退出演示'):menu('backup','Download','导出备份')+menu('recover','FileUp','恢复备份')+menu('csv','Table2','导出 CSV')+menu('demo','List','演示账本'))+
+    '<small class="version">合账 0.9.0</small>')
   if(!demo)by('smartCapture').onchange=ev=>{
     const on=ev.target.checked
     save({...book,smartCapture:on},on?'已开启智能入账':'新账将先核对，重复记录仍会跳过').catch(error)

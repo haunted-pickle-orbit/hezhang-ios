@@ -177,6 +177,7 @@ let browser,page
   assert.equal(await picks.count(),3)
   await click('photoCommit')
   await verifyBatch()
+  await tab('stats')
   await p.locator('.pulse button').nth(19).click()
   assert.equal(await p.locator('#dayValue').innerText(),'20日支出 ¥25.05')
   await undoBatch()

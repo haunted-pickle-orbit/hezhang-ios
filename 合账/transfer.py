@@ -73,10 +73,10 @@ def layout(title, content, nonce=''):
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'{controls}">
 <title>{title} · 合账</title>
 <style>
-*{{box-sizing:border-box}}body{{background:#f4f7f6;color:#172a26;margin:0;font:16px/1.65 -apple-system,"Microsoft YaHei",sans-serif}}
-main{{max-width:510px;margin:6vh auto;padding:0 26px}}small{{font-size:14px;color:#46635b}}
-h1{{font-size:29px;line-height:1.3;margin:12px 0 20px}}strong,a{{color:#006b52}}
-a.button{{display:block;text-align:center;text-decoration:none;font-weight:600;color:white;background:#006b52;border-radius:14px;padding:13px 8px;margin:18px 0}}
+*{{box-sizing:border-box}}body{{background:#f4f7fc;color:#11213a;margin:0;font:16px/1.65 -apple-system,"Microsoft YaHei",sans-serif}}
+main{{max-width:510px;margin:6vh auto;padding:0 26px}}small{{font-size:14px;color:#536984}}
+h1{{font-size:29px;line-height:1.3;margin:12px 0 20px}}strong,a{{color:#1761db}}
+a.button{{display:block;text-align:center;text-decoration:none;font-weight:600;color:white;background:#236cf2;border-radius:17px;padding:13px 8px;margin:18px 0}}
 img{{display:block;width:min(100%,300px);margin:18px auto;border-radius:14px;image-rendering:pixelated}}
 code{{display:block;overflow-wrap:anywhere;font-size:14px;user-select:all;margin:12px 0}}hr{{border:0;border-top:1px solid #cedbd5;margin:24px 0}}
 [hidden]{{display:none!important}}#status{{border-radius:14px;padding:10px 15px;color:#07583f;background:#dff4ed;font-weight:600}}
@@ -100,7 +100,7 @@ def offline_pack():
 def phone_page(path, ocr_path=None):
     offline = (f'<p><a href="{ocr_path}" download="hezhang-ocr-v1.zip">还没有 ZIP？下载离线识别包（17.3 MB）</a></p>'
                if ocr_path else '')
-    return layout('合账识别版 0.8.2', f'''
+    return layout('合账识别版 0.9.0', f'''
 <p>先<a rel="noreferrer" href="https://apps.apple.com/cn/app/scriptable/id1405459188">安装 Scriptable</a>。升级前请备份旧账本。</p>
 <a class="button" href="{path}" download="合账识别版.scriptable">下载合账识别版.scriptable</a>
 <p>在 Safari 下载列表打开文件，用 Scriptable 导入并运行。已有快捷指令请改选新脚本。</p>
@@ -135,7 +135,7 @@ def desktop_page(url, payload=None):
         z.writestr(PACKAGE.name, payload if payload is not None else PACKAGE.read_bytes())
     encoded = base64.b64encode(pack.getvalue()).decode("ascii")
     address = url.split('/')[2].split(':')[0]
-    return layout('合账识别版 0.8.2', f"""
+    return layout('合账识别版 0.9.0', f"""
 <div id="status" aria-live="polite">正在检查传输服务…</div>
 <div id="scan" hidden>
 {code}
