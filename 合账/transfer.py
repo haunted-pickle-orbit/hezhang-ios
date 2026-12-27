@@ -98,13 +98,13 @@ def offline_pack():
 
 
 def phone_page(path, ocr_path=None):
-    offline = (f'<p><a href="{ocr_path}" download="hezhang-ocr-v1.zip">备用 · 下载离线识别包</a></p>'
+    offline = (f'<p><a href="{ocr_path}" download="hezhang-ocr-v1.zip">还没有 ZIP？下载离线识别包（17.3 MB）</a></p>'
                if ocr_path else '')
-    return layout('合账识别版 0.8.0', f'''
+    return layout('合账识别版 0.8.1', f'''
 <p>先<a rel="noreferrer" href="https://apps.apple.com/cn/app/scriptable/id1405459188">安装 Scriptable</a>。升级前请备份旧账本。</p>
 <a class="button" href="{path}" download="合账识别版.scriptable">下载合账识别版.scriptable</a>
 <p>在 Safari 下载列表打开文件，用 Scriptable 导入并运行。已有快捷指令请改选新脚本。</p>
-<p><strong>导入 → 相册截图</strong> 可批量识别收支和余额截图。明确的直接记，重复跳过，疑点再核对。首次请手动下载或选择本机的离线识别包（约 17.3 MB）。</p>
+<p><strong>导入 → 相册截图</strong> 可批量识别收支和余额截图。明确的直接记，重复跳过，疑点再核对。已有 hezhang-ocr-v1.zip 时，点「选择本地 ZIP」，不用解压或重新下载。</p>
 {offline}
 <small>也可导入表格或用操作按钮记账。无法全自动记账，尚未在真机验证。</small>
 <hr><small>此页只提供安装文件，不接收账单。下载后可关闭电脑上的传输窗口。</small>''').encode('utf-8')
@@ -135,7 +135,7 @@ def desktop_page(url, payload=None):
         z.writestr(PACKAGE.name, payload if payload is not None else PACKAGE.read_bytes())
     encoded = base64.b64encode(pack.getvalue()).decode("ascii")
     address = url.split('/')[2].split(':')[0]
-    return layout('合账识别版 0.8.0', f"""
+    return layout('合账识别版 0.8.1', f"""
 <div id="status" aria-live="polite">正在检查传输服务…</div>
 <div id="scan" hidden>
 {code}
@@ -144,7 +144,7 @@ def desktop_page(url, payload=None):
 <details><summary>查看手机访问地址</summary><code>{html.escape(url)}</code></details>
 </div>
 <hr><b>扫码一直加载？用微信传给自己</b>
-<p>将下面的 ZIP 发给自己的「文件传输助手」。手机上存到「文件」并轻点解压，再用 Scriptable 打开里面的脚本。</p>
+<p>将下面的 ZIP 发给自己的「文件传输助手」。手机上只解压「合账手机安装.zip」，用 Scriptable 打开里面的脚本。识别包 hezhang-ocr-v1.zip 保持原样。</p>
 <a class="button" download="合账手机安装.zip" href="data:application/zip;base64,{encoded}">保存手机安装包</a>
 <small>只有空白程序，不含账单。此页不会代发微信。传输窗口 15 分钟后自动退出。</small>
 <script nonce="{nonce}">"""+DASH_JS+'</script>',nonce=nonce)

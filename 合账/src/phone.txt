@@ -147,22 +147,42 @@ async function launch(){
   function ocrBridge(closed){
     const width=524288,max=64 // 64 段 Base64 对应最多 24 MiB 原文件
     const url='https://raw.githubusercontent.com/haunted-pickle-orbit/hezhang-ios/main/ocr/hezhang-ocr-v1.zip'
-    const dir=fm.joinPath(fm.libraryDirectory(),'Hezhang-OCR-v1')
-    const file=name=>fm.joinPath(dir,name)
-    const manifest=file('current')
-    const part=(item,i)=>file(item.id+'-'+i+'.b64')
+    // 新旧版本共用 Library 清单。目录不可写时才尝试系统缓存，均与账本隔离。
+    function locations(){
+      const dirs=[]
+      for(const base of [()=>fm.libraryDirectory(),()=>fm.cacheDirectory()]){
+        try{dirs.push(fm.joinPath(base(),'Hezhang-OCR-v1'))}catch{}
+      }
+      if(!dirs.length)throw Error('缓存目录不可用。')
+      return dirs
+    }
+    const file=(item,name)=>fm.joinPath(item.dir,name)
+    const part=(item,i)=>file(item,item.id+'-'+i+'.b64')
     const validCount=n=>Number.isInteger(n)&&n>0&&n<=max
     let active=null
-    function current(){
+    function current(dir){
+      const manifest=fm.joinPath(dir,'current')
       if(!fm.fileExists(manifest))return null
       const m=/^(p[a-z0-9]+-[a-z0-9]+):([1-9]\d?)$/.exec(fm.readString(manifest))
-      return m&&validCount(+m[2])?{id:m[1],count:+m[2],mode:'cache'}:null
+      return m&&validCount(+m[2])?{dir,id:m[1],count:+m[2],mode:'cache'}:null
+    }
+    function cached(){
+      for(const dir of locations()){
+        try{
+          const item=current(dir)
+          if(!item)continue
+          let i=0
+          while(i<item.count&&fm.fileExists(part(item,i)))i++
+          if(i===item.count)return item
+        }catch{}
+      }
+      return null
     }
     function remove(f){try{if(fm.fileExists(f))fm.remove(f)}catch{}}
     function discard(item){
-      if(!item)return
+      if(!item?.dir)return
       for(let i=0;i<item.count;i++)remove(part(item,i))
-      remove(file(item.id+'.tmp'))
+      remove(file(item,item.id+'.tmp'))
     }
     function cancel(){
       if(active&&active.mode!=='cache')discard(active)
@@ -170,9 +190,8 @@ async function launch(){
     }
     function begin(mode,count){
       if(!validCount(count))throw Error('识别包大小不正确。')
-      if(!fm.fileExists(dir))fm.createDirectory(dir,true)
       const id='p'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)
-      active={mode,count,id,written:0,read:new Set()}
+      active={mode,count,id,dirs:locations(),written:0,read:new Set()}
     }
     function validPart(s,last){
       if(typeof s!=='string'||!s.length||s.length>width||s.length%4)return false
@@ -182,10 +201,19 @@ async function launch(){
     function append(s){
       const i=active.written
       if(i>=active.count||!validPart(s,i===active.count-1))throw Error('分片无效。')
-      const f=part(active,i)
-      fm.writeString(f,s)
-      if(fm.readString(f)!==s)throw Error('分片写入失败。')
-      active.written++
+      // 在第一个分片实际写入并读回后确定目录，不把一份包拆到两处。
+      for(const dir of i?[active.dir]:active.dirs){
+        active.dir=dir
+        const f=part(active,i)
+        try{
+          if(!i&&!fm.fileExists(dir))fm.createDirectory(dir,true)
+          fm.writeString(f,s)
+          if(fm.readString(f)!==s)throw Error()
+          active.written++
+          return
+        }catch{remove(f)}
+      }
+      throw Error('分片写入失败。')
     }
     async function download(){
       const request=new Request(url)
@@ -200,15 +228,20 @@ async function launch(){
       if(op==='ocrOpen'||op==='ocrStart')cancel()
       if(op==='ocrOpen'){
         if(data==='cache'){
-          const item=current()
-          if(!item)return ''
-          for(let i=0;i<item.count;i++)if(!fm.fileExists(part(item,i)))return ''
-          active=item
+          active=cached()
+          if(!active)return ''
         }else if(data==='download'){
-          // 下载后逐段暂存，前端读取时原始 Data 和长字符串已可释放。
           const body=await download()
-          begin('download',Math.ceil(body.length/width))
-          for(let i=0;i<body.length;i+=width)append(body.slice(i,i+width))
+          const count=Math.ceil(body.length/width)
+          if(!validCount(count))throw Error('识别包大小不正确。')
+          try{
+            begin('download',count)
+            for(let i=0;i<body.length;i+=width)append(body.slice(i,i+width))
+          }catch{
+            // 缓存写入失败时仍将已下载的字节交给前端做长度和 SHA-256 校验。
+            cancel()
+            active={mode:'memory',count,body}
+          }
         }else throw Error('不支持的识别包来源。')
         return String(active.count)
       }
@@ -219,17 +252,19 @@ async function launch(){
         append(data)
       }else if(op==='ocrPart'){
         if(!active||active.mode==='append'||!Number.isInteger(data)||data<0||data>=active.count)throw Error('分片序号无效。')
-        const s=fm.readString(part(active,data))
+        const s=active.mode==='memory'?active.body.slice(data*width,(data+1)*width):fm.readString(part(active,data))
         if(!validPart(s,data===active.count-1))throw Error('分片无效。')
         if(active.read)active.read.add(data)
         return s
       }else if(op==='ocrFinish'){
         if(data===false){cancel();return ''}
         if(data!==true||!active)throw Error('请重新载入识别包。')
+        if(active.mode==='memory'){active=null;return 'temporary'}
         if(active.mode!=='cache'){
           if(active.written!==active.count||(active.mode==='download'&&active.read.size!==active.count))throw Error('识别包不完整。')
           // 前端核对 SHA-256 成功后再切换清单，失败或中途关窗保留上一版。
-          const old=current(),tmp=file(active.id+'.tmp'),info=active.id+':'+active.count
+          const manifest=file(active,'current'),old=current(active.dir)
+          const tmp=file(active,active.id+'.tmp'),info=active.id+':'+active.count
           fm.writeString(tmp,info)
           if(fm.readString(tmp)!==info)throw Error('缓存写入失败。')
           fm.move(tmp,manifest)
@@ -293,9 +328,9 @@ async function launch(){
           result=await ocr.handle(cmd.op,cmd.data)
         }catch{
           if(ocr)ocr.cancel()
-          if(cmd.op==='ocrOpen'&&cmd.data==='download')throw Error('识别包下载失败。请检查网络和本机空间，或选择离线包。')
-          if(cmd.op==='ocrPart'||cmd.op==='ocrOpen')throw Error('识别包读取失败。请重新下载或选择离线包。')
-          throw Error('识别包未保存。请检查文件和本机空间后重试。')
+          if(cmd.op==='ocrOpen'&&cmd.data==='download')throw Error('下载未完成。如已保存 ZIP，请从「文件」选择。')
+          if(cmd.op==='ocrPart'||cmd.op==='ocrOpen')throw Error('无法读取识别包缓存。可直接选择原来的 ZIP。')
+          throw Error('识别包缓存写入失败。')
         }
       }else throw Error('未知操作')
     }catch(err){success=false;result=String(err.message||err)}

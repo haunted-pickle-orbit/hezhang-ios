@@ -25,17 +25,17 @@ by('modelFile').onchange=ev=>{
   if(file&&albumSession)prepareEngine('file',file).catch(error)
 }
 function packChoice(msg=''){
-  sheet('本机识别','<div class="pack"><span class="tile">'+icon('ShieldCheck')+'</span><b>中文识别包 · 17.3 MB</b><p>首次使用需要安装。截图只在本机处理。</p></div>'+
+  sheet('本机识别','<div class="pack"><span class="tile">'+icon('ShieldCheck')+'</span><b>中文识别包 · 17.3 MB</b><p>直接选择 hezhang-ocr-v1.zip，无需解压。<br>截图只在本机处理。</p></div>'+
     (msg?'<p class="banner warn">'+e(msg)+'</p>':'')+
-    (window.onPhone?btn('downloadModel','从 GitHub 下载并继续','primary full'):'')+
-    btn('pickModel',window.onPhone?'选择本地识别包':'选择 hezhang-ocr-v1.zip',window.onPhone?'secondary full':'primary full'))
+    btn('pickModel',window.onPhone?'选择本地 ZIP':'选择 hezhang-ocr-v1.zip','primary full')+
+    (window.onPhone?btn('downloadModel','从 GitHub 下载识别包','secondary full'):''))
 }
 async function prepareEngine(mode,file){
   const s=albumSession
   if(!s||s.busy)return
   s.busy=true
   const stopped=()=>!visibleAlbum(s)
-  sheet('相册截图','<div class="pack"><b id="photoProgress" role="status">'+(mode==='download'?'正在下载识别包':'准备本机识别')+'</b><progress id="photoBar"></progress></div>'+btn('close','取消','secondary full'))
+  sheet('相册截图','<div class="pack"><b id="photoProgress" role="status">'+(mode==='download'?'正在下载识别包':mode==='file'?'正在校验 ZIP':'准备本机识别')+'</b><progress id="photoBar"></progress></div>'+btn('close','取消','secondary full'))
   function progress(i,n){
     if(stopped())return
     const bar=by('photoBar')
@@ -44,7 +44,12 @@ async function prepareEngine(mode,file){
   try{
     if(!LocalOCR.ready()){
       let bytes
-      try{bytes=await ModelPack.load(mode,file,stopped,progress)}
+      try{
+        bytes=await ModelPack.load(mode,file,stopped,(i,n)=>{
+          if(!stopped()&&mode==='file')by('photoProgress').textContent='正在保存识别包'
+          progress(i,n)
+        },()=>{s.cacheHint='识别包仅本次可用，重开合账时请再选一次 ZIP。'})
+      }
       catch(err){
         if(!stopped())packChoice(err.message||'请重新选择识别包。')
         return
@@ -89,7 +94,7 @@ async function prepareEngine(mode,file){
     }
     if(stopped())return
     if(!s.balances.length&&!s.rows.length){
-      sheet('没有识别出账单','<p class="bodycopy">请选带有明确账户和金额的收支或余额截图。没有写入记录。</p>'+btn('photoRetry','重新选图','primary full'))
+      sheet('没有识别出账单','<p class="bodycopy">请选带有明确账户和金额的收支或余额截图。没有写入记录。</p>'+(s.cacheHint?'<p class="bodycopy">'+e(s.cacheHint)+'</p>':'')+btn('photoRetry','重新选图','primary full'))
       s.files=[]
       return
     }
@@ -110,7 +115,7 @@ function feedback(s){
     ...(s.flow||[]),
     s.duplicates?'已跳过 '+s.duplicates+' 笔重复':'',
     s.bad.length?'第 '+s.bad.join('、')+' 张未识别':'',
-    s.skipped?s.skipped+' 行不完整':''].filter(Boolean)
+    s.skipped?s.skipped+' 行不完整':'',s.cacheHint].filter(Boolean)
 }
 function donePhotos(s){
   const lines=feedback(s)

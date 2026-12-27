@@ -1,4 +1,4 @@
-# 合账识别版 0.8.0
+# 合账识别版 0.8.1
 
 把微信、支付宝的收支和银行动账记录记在同一本本地账本里。打开 **导入 → 相册截图**，可多选付款详情、收款通知、账单列表和账户余额截图。也可以在 iPhone 上打开对应页面，长按操作按钮识别。
 
@@ -20,12 +20,12 @@
 
 | 设备 | 打开合账 | 首次识别截图 |
 | --- | --- | --- |
-| iPhone | 安装 [Scriptable](https://apps.apple.com/cn/app/scriptable/id1405459188)，用它打开并运行[合账识别版.scriptable](https://github.com/haunted-pickle-orbit/hezhang-ios/raw/refs/heads/main/合账识别版.scriptable) | 在「相册截图」手动点下载，或从「文件」选择已有的离线识别包 |
+| iPhone | 安装 [Scriptable](https://apps.apple.com/cn/app/scriptable/id1405459188)，用它打开并运行[合账识别版.scriptable](https://github.com/haunted-pickle-orbit/hezhang-ios/raw/refs/heads/main/合账识别版.scriptable) | 选好截图后点「选择本地 ZIP」，没有识别包时才点「从 GitHub 下载识别包」 |
 | 电脑 | 下载并用浏览器打开[合账.html](https://github.com/haunted-pickle-orbit/hezhang-ios/raw/refs/heads/main/合账.html) | 在「相册截图」选择一次本机的离线识别包 |
 
-[下载离线识别包 hezhang-ocr-v1.zip](https://github.com/haunted-pickle-orbit/hezhang-ios/raw/refs/heads/main/ocr/hezhang-ocr-v1.zip)（约 17.3 MB）。保留 ZIP 原文件。只导入微信 XLSX 或支付宝 CSV，或只用 iPhone 操作按钮记账，都无需安装识别包。
+[下载离线识别包 hezhang-ocr-v1.zip](https://github.com/haunted-pickle-orbit/hezhang-ios/raw/refs/heads/main/ocr/hezhang-ocr-v1.zip)（约 17.3 MB）。保留原文件，无需解压。iPhone 无法缓存时仍会用校验通过的识别包处理本次截图，下次打开合账可能需要重新选择原文件。只导入微信 XLSX 或支付宝 CSV，或只用 iPhone 操作按钮记账，都无需安装识别包。
 
-合账只处理你主动提供的内容，无法在后台读取微信、支付宝消息或监控相册，也不会连接银行实时查询余额。估算余额只计入已录余额之后的对应收支和退款。0.8.0 尚未在真实 iPhone 上验证。
+合账只处理你主动提供的内容，无法在后台读取微信、支付宝消息或监控相册，也不会连接银行实时查询余额。估算余额只计入已录余额之后的对应收支和退款。0.8.1 尚未在真实 iPhone 上验证。
 
 手机与电脑各自保存账本。升级前请导出并妥善保管明文备份，升级后把已有快捷指令指向新脚本。详见[使用说明](使用说明.md)。
 

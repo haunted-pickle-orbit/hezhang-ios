@@ -3727,12 +3727,13 @@ window.BookStore={validate, read,write,download,fresh,post,adopt:n=>{revision=n}
     for (let i = 0; i < size; i++) output[start + i] = part.charCodeAt(i)
   }
 
-  async function phone(mode, file, check, progress) {
+  async function phone(mode, file, check, progress, onTemporary) {
     const size = window.LocalOCR.size, count = Math.ceil(size / width)
     const writing = mode === 'file'
     const bytes = writing ? await readFile(file, check) : new Uint8Array(size)
     const post = (op, data) => window.BookStore.post(op, data)
-    let active = false
+    // 本机选包已在 readFile 校验。下载和缓存必须先拼完所有分片再校验。
+    let active = false, verified = writing, temporary = false
     try {
       check()
       active = true
@@ -3751,15 +3752,25 @@ window.BookStore={validate, read,write,download,fresh,post,adopt:n=>{revision=n}
         progress(i + 1, count)
       }
       check()
-      if (!writing) await verify(bytes)
+      if (!writing) {
+        await verify(bytes)
+        verified = true
+      }
       check()
-      await post('ocrFinish', true)
+      temporary = await post('ocrFinish', true) === 'temporary'
       active = false
-      return bytes
+    } catch (err) {
+      // 存不下供下次启动的副本，不影响当前这份已通过校验的 ZIP。
+      // 读取、拼接、校验失败以及用户取消都不能走临时模式。
+      if (!verified || err === cancelled) throw err
+      temporary = true
     } finally {
       // 只有通过校验的完整包才可替换旧版。清理完成前不允许另一轮接管桥接。
       if (active) try { await post('ocrFinish', false) } catch {}
     }
+    check()
+    if (temporary) onTemporary()
+    return bytes
   }
 
   // 桌面端独立数据库，不升级或修改账本数据库。
@@ -3811,13 +3822,13 @@ window.BookStore={validate, read,write,download,fresh,post,adopt:n=>{revision=n}
     return result
   }
 
-  function load(mode, file, stopped = () => false, progress = () => {}) {
+  function load(mode, file, stopped = () => false, progress = () => {}, onTemporary = () => {}) {
     const check = () => { if (stopped()) throw cancelled }
     const task = queue.then(async () => {
       try {
         check()
         if (!['cache', 'file', 'download'].includes(mode)) throw Error('请选择正确的识别包来源。')
-        const result = await (window.onPhone ? phone : desktop)(mode, file, check, progress)
+        const result = await (window.onPhone ? phone : desktop)(mode, file, check, progress, onTemporary)
         check()
         return result
       } catch (err) {
@@ -4713,7 +4724,7 @@ async function showBalanceReview(s){
   const contents=rows.map((b,i)=>'<div class="balanceRow"><label class="balancePick"><input class="balanceCheck" type="checkbox" value="'+i+'" '+(b.checked?'checked':'')+'>'+
     '图 '+(b.pic+1)+'<small>'+(b.timePrecision==='estimated'?'时间待核':'已读到时间')+'</small></label>'+
     balanceAmount('ba'+i,b.cents)+'<select class="chooseBalance" aria-label="第 '+(b.pic+1)+' 张的账户">'+opts([['','请选择账户'],...Accounts.all.map(f=>[f,Accounts.label(f)])],b.funding)+'</select>'+balanceDate('bd'+i,b.date)+'</div>').join('')
-  sheet('核对余额',(s.added||s.balanceInfo?'<p class="subhint">'+e(feedback(s).join('　'))+'</p>':'')+'<p class="subhint">每个账户选一张。请核对截图时间，余额不计入收入。</p>'+contents+
+  sheet('核对余额',(s.added||s.balanceInfo||s.cacheHint?'<p class="subhint">'+e(feedback(s).join('　'))+'</p>':'')+'<p class="subhint">每个账户选一张。请核对截图时间，余额不计入收入。</p>'+contents+
     '<div class="checkbottom"><div id="balanceSum" role="status"></div>'+btn('confirmBalances','更新余额','primary full')+
     btn('skipBalances',s.rows.length?'跳过余额，继续导入收支':'取消','link full')+'</div>')
   const checks=[...panel.querySelectorAll('.balanceCheck')]
@@ -4791,17 +4802,17 @@ by('modelFile').onchange=ev=>{
   if(file&&albumSession)prepareEngine('file',file).catch(error)
 }
 function packChoice(msg=''){
-  sheet('本机识别','<div class="pack"><span class="tile">'+icon('ShieldCheck')+'</span><b>中文识别包 · 17.3 MB</b><p>首次使用需要安装。截图只在本机处理。</p></div>'+
+  sheet('本机识别','<div class="pack"><span class="tile">'+icon('ShieldCheck')+'</span><b>中文识别包 · 17.3 MB</b><p>直接选择 hezhang-ocr-v1.zip，无需解压。<br>截图只在本机处理。</p></div>'+
     (msg?'<p class="banner warn">'+e(msg)+'</p>':'')+
-    (window.onPhone?btn('downloadModel','从 GitHub 下载并继续','primary full'):'')+
-    btn('pickModel',window.onPhone?'选择本地识别包':'选择 hezhang-ocr-v1.zip',window.onPhone?'secondary full':'primary full'))
+    btn('pickModel',window.onPhone?'选择本地 ZIP':'选择 hezhang-ocr-v1.zip','primary full')+
+    (window.onPhone?btn('downloadModel','从 GitHub 下载识别包','secondary full'):''))
 }
 async function prepareEngine(mode,file){
   const s=albumSession
   if(!s||s.busy)return
   s.busy=true
   const stopped=()=>!visibleAlbum(s)
-  sheet('相册截图','<div class="pack"><b id="photoProgress" role="status">'+(mode==='download'?'正在下载识别包':'准备本机识别')+'</b><progress id="photoBar"></progress></div>'+btn('close','取消','secondary full'))
+  sheet('相册截图','<div class="pack"><b id="photoProgress" role="status">'+(mode==='download'?'正在下载识别包':mode==='file'?'正在校验 ZIP':'准备本机识别')+'</b><progress id="photoBar"></progress></div>'+btn('close','取消','secondary full'))
   function progress(i,n){
     if(stopped())return
     const bar=by('photoBar')
@@ -4810,7 +4821,12 @@ async function prepareEngine(mode,file){
   try{
     if(!LocalOCR.ready()){
       let bytes
-      try{bytes=await ModelPack.load(mode,file,stopped,progress)}
+      try{
+        bytes=await ModelPack.load(mode,file,stopped,(i,n)=>{
+          if(!stopped()&&mode==='file')by('photoProgress').textContent='正在保存识别包'
+          progress(i,n)
+        },()=>{s.cacheHint='识别包仅本次可用，重开合账时请再选一次 ZIP。'})
+      }
       catch(err){
         if(!stopped())packChoice(err.message||'请重新选择识别包。')
         return
@@ -4855,7 +4871,7 @@ async function prepareEngine(mode,file){
     }
     if(stopped())return
     if(!s.balances.length&&!s.rows.length){
-      sheet('没有识别出账单','<p class="bodycopy">请选带有明确账户和金额的收支或余额截图。没有写入记录。</p>'+btn('photoRetry','重新选图','primary full'))
+      sheet('没有识别出账单','<p class="bodycopy">请选带有明确账户和金额的收支或余额截图。没有写入记录。</p>'+(s.cacheHint?'<p class="bodycopy">'+e(s.cacheHint)+'</p>':'')+btn('photoRetry','重新选图','primary full'))
       s.files=[]
       return
     }
@@ -4876,7 +4892,7 @@ function feedback(s){
     ...(s.flow||[]),
     s.duplicates?'已跳过 '+s.duplicates+' 笔重复':'',
     s.bad.length?'第 '+s.bad.join('、')+' 张未识别':'',
-    s.skipped?s.skipped+' 行不完整':''].filter(Boolean)
+    s.skipped?s.skipped+' 行不完整':'',s.cacheHint].filter(Boolean)
 }
 function donePhotos(s){
   const lines=feedback(s)

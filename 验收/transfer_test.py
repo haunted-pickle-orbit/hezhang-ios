@@ -47,7 +47,7 @@ with transfer.DownloadServer('127.0.0.1',binary,10) as srv, transfer.DownloadSer
     with zipfile.ZipFile(io.BytesIO(base64.b64decode(data))) as z:
         assert z.namelist()==['合账识别版.scriptable'] and z.read(z.namelist()[0])==binary
     landing=get(srv.url).decode('utf-8')
-    assert '备用 · 下载离线识别包' in landing
+    assert '下载离线识别包' in landing and '不用解压或重新下载' in landing
     assert srv.ocr_download==srv.path+ocr_name and f'href="{srv.ocr_download}"' in landing
     assert status()['opened'] and not status()['sent']
     opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -70,7 +70,7 @@ with transfer.DownloadServer('127.0.0.1',binary,10) as srv, transfer.DownloadSer
 
 with patch.object(transfer,'OCR_SHA256','0'*64), transfer.DownloadServer('127.0.0.1',binary,3) as srv:
     threading.Thread(target=srv.run,daemon=True).start()
-    assert '备用 · 下载离线识别包' not in get(srv.url).decode('utf-8')
+    assert '下载离线识别包' not in get(srv.url).decode('utf-8')
     assert get(srv.url+'hezhang.scriptable')==binary
     try:get(srv.url+ocr_name)
     except urllib.error.HTTPError as err:assert err.code==404

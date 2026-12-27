@@ -40,12 +40,13 @@
     for (let i = 0; i < size; i++) output[start + i] = part.charCodeAt(i)
   }
 
-  async function phone(mode, file, check, progress) {
+  async function phone(mode, file, check, progress, onTemporary) {
     const size = window.LocalOCR.size, count = Math.ceil(size / width)
     const writing = mode === 'file'
     const bytes = writing ? await readFile(file, check) : new Uint8Array(size)
     const post = (op, data) => window.BookStore.post(op, data)
-    let active = false
+    // 本机选包已在 readFile 校验。下载和缓存必须先拼完所有分片再校验。
+    let active = false, verified = writing, temporary = false
     try {
       check()
       active = true
@@ -64,15 +65,25 @@
         progress(i + 1, count)
       }
       check()
-      if (!writing) await verify(bytes)
+      if (!writing) {
+        await verify(bytes)
+        verified = true
+      }
       check()
-      await post('ocrFinish', true)
+      temporary = await post('ocrFinish', true) === 'temporary'
       active = false
-      return bytes
+    } catch (err) {
+      // 存不下供下次启动的副本，不影响当前这份已通过校验的 ZIP。
+      // 读取、拼接、校验失败以及用户取消都不能走临时模式。
+      if (!verified || err === cancelled) throw err
+      temporary = true
     } finally {
       // 只有通过校验的完整包才可替换旧版。清理完成前不允许另一轮接管桥接。
       if (active) try { await post('ocrFinish', false) } catch {}
     }
+    check()
+    if (temporary) onTemporary()
+    return bytes
   }
 
   // 桌面端独立数据库，不升级或修改账本数据库。
@@ -124,13 +135,13 @@
     return result
   }
 
-  function load(mode, file, stopped = () => false, progress = () => {}) {
+  function load(mode, file, stopped = () => false, progress = () => {}, onTemporary = () => {}) {
     const check = () => { if (stopped()) throw cancelled }
     const task = queue.then(async () => {
       try {
         check()
         if (!['cache', 'file', 'download'].includes(mode)) throw Error('请选择正确的识别包来源。')
-        const result = await (window.onPhone ? phone : desktop)(mode, file, check, progress)
+        const result = await (window.onPhone ? phone : desktop)(mode, file, check, progress, onTemporary)
         check()
         return result
       } catch (err) {

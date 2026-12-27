@@ -144,11 +144,12 @@ await run('微信支付\n账单详情\n云杉咖啡\n-13.50\n支付时间 2026-1
 assert.equal(JSON.parse(fm.readString(bookPath)).rows.length,0)
 await run('交易失败\n¥3.00');assert.ok(events[1].includes('未记账'))
 browser=await chromium.launch({channel:'chrome',headless:true})
-async function start(files=[],dialogs=[]){
+async function start(files=[],dialogs=[],localBlobs=false){
  p=await browser.newPage({viewport:{width:430,height:932},deviceScaleFactor:1,isMobile:true,hasTouch:true})
  await p.route(/^https?:/i,route=>route.abort())
  p.on('console',m=>{if(m.type()==='error')issues.push(m.text())})
- p.on('pageerror',err=>issues.push(err.message));p.on('request',r=>issues.push(r.url()))
+ p.on('pageerror',err=>issues.push(err.message))
+ p.on('request',r=>{if(!localBlobs||!r.url().startsWith('blob:'))issues.push(r.url())})
  p.setDefaultTimeout(3500)
  close=null
  const loaded=new Promise(r=>{up=r})
@@ -552,6 +553,67 @@ await bridge('ocrStart',1)
 await bridge('ocrAppend','UEsDBA==')
 await end()
 assert.deepEqual([...mockFiles.keys()].sort(),cached)
+// 已有旧缓存时模拟一次未命中。选取真实 ZIP 后，任一目录的缓存分片均无法写入。
+// 关闭自动入账，核对页须展示真模型从内存图片识别的内容，不改动已保存的账本。
+async function verifyLocalPackFallback(){
+ const originalBook=fm.readString(bookPath),{fileExists,writeString}=fm
+ const requests=requested.slice()
+ writeString(bookPath,JSON.stringify({...stored(),smartCapture:false}))
+ const previous=new Map(mockFiles)
+ let failures=0
+ try{
+   const finish=await start([],[],true)
+   assert.equal(await p.evaluate(()=>LocalOCR.ready()),false)
+   const image=await p.evaluate(()=>{
+     const canvas=document.createElement('canvas')
+     canvas.width=1080;canvas.height=1210
+     const ctx=canvas.getContext('2d')
+     ctx.fillStyle='#141517';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#fff'
+     const lines=['支付宝','付款成功','收款方  河畔书店','订单金额 ¥28.00','实付金额 ￥25.05',
+       '付款时间 2026-12-20 10:11:12','付款方式  工商银行储蓄卡','支付宝交易号 ALI000123']
+     lines.forEach((text,i)=>{
+       ctx.font=(i===4?58:48)+'px "Microsoft YaHei","PingFang SC",sans-serif'
+       ctx.fillText(text,80,110+140*i,920)
+     })
+     return canvas.toDataURL('image/png').split(',')[1]
+   })
+   fm.fileExists=name=>!name.endsWith('/current')&&fileExists(name)
+   await a('import')
+   const [album]=await Promise.all([p.waitForEvent('filechooser'),a('photos')])
+   await album.setFiles({name:'synthetic-payment.png',mimeType:'image/png',buffer:Buffer.from(image,'base64')})
+   await p.locator('#sheet [data-act=pickModel]').waitFor({timeout:15000})
+   fm.fileExists=fileExists
+   fm.writeString=(name,value)=>{
+     if(name.endsWith('.b64')){failures++;throw Error('模拟缓存分片无法写入')}
+     writeString(name,value)
+   }
+   const [picker]=await Promise.all([p.waitForEvent('filechooser'),a('pickModel')])
+   assert.equal(await picker.element().getAttribute('id'),'modelFile')
+   await picker.setFiles(ocrZip)
+   await p.locator('#photoRows .photoRow').first().waitFor({timeout:120000})
+   assert.ok(failures>0,'必须真实触发缓存写入失败')
+   assert.equal(await p.evaluate(()=>LocalOCR.ready()),true)
+   const rows=p.locator('#photoRows .photoRow')
+   assert.equal(await rows.count(),1)
+   const line=await rows.first().innerText()
+   for(const field of ['河畔书店','25.05','工商银行储蓄卡','2026-12-20 10:11'])assert.ok(line.includes(field),line)
+   const notice=await p.locator('#sheet').innerText()
+   assert.match(notice,/本次/)
+   assert.match(notice,/ZIP/i)
+   await a('close')
+   await finish()
+   assert.deepEqual(requested,requests,'选择本机包不应触发下载')
+   assert.deepEqual(issues,[])
+   assert.deepEqual([...mockFiles.keys()].sort(),[...previous.keys()].sort())
+   for(const [name,value] of previous)assert.ok(mockFiles.get(name)===value,'旧缓存和账本应保持不变：'+name)
+ }finally{
+   fm.fileExists=fileExists
+   fm.writeString=writeString
+   writeString(bookPath,originalBook)
+ }
+}
+await verifyLocalPackFallback()
+console.log('Verified local ZIP runs offline OCR after cache write failure and preserves previous data.')
 end=await start()
 assert.equal(await verifyPack('cache'),String(expectedParts))
 assert.deepEqual(requested,[ocrUrl],'重开读缓存时不能再次下载')
