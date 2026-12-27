@@ -1,4 +1,4 @@
-// 先用原生控件核对，再打开可视账本。关闭或加载失败时保留独立的备用菜单。
+// 仅单笔草稿先在原生弹窗核对。多笔和列表直接进入图形账本，关闭或加载失败后可用备用菜单。
 async function nativeHome(){
   const pad=n=>String(n).padStart(2,'0')
   const now=()=>{
@@ -17,7 +17,7 @@ async function nativeHome(){
   const book=()=>saved||BookSchema.fresh()
   const save=next=>storeBook(JSON.stringify(next))
   const pending=()=>drafts.filter(d=>!(book().seen||[]).includes(d.uid))
-  let month=latest(book().rows)||now().slice(0,7),note=fault
+  let month=latest(book().rows)||now().slice(0,7),note=''
   async function ask(title,message,actions=['知道了'],cancel=true){
     const a=new Alert()
     a.title=title
@@ -79,7 +79,7 @@ async function nativeHome(){
     saved=checked
     reloadDrafts()
     month=latest(book().rows)||now().slice(0,7)
-    if(!keys.length)note='已刷新，待核对 '+pending().length+' 份'
+    note='已刷新，待核对 '+pending().length+' 份'
   }
   async function choose(title,message,labels,cancel='返回'){
     const menu=new Alert()
@@ -179,7 +179,7 @@ async function nativeHome(){
     month=now().slice(0,7)
     note='已确认 '+ready.length+' 笔'
   }
-  async function importBills(paths,stamps=[]){
+  async function importBills(paths){
     if(!paths.length)return
     if(paths.some(p=>!/\.((csv)|(xlsx))$/i.test(p)))throw Error('请选择已解压的微信或支付宝 CSV、XLSX 账单。恢复备份请用完整界面。')
     const packs=packFiles(paths)
@@ -196,25 +196,14 @@ async function nativeHome(){
     const info=['新增 '+rows.length+' 笔，重复 '+duplicates+' 笔','净支出 '+money(sums.net)+'，收入 '+money(sums.income),
       '补全付款方式 '+funds.size+' 笔，跳过 '+skipped+' 笔']
     if(risky)info.push('另有疑似重复 '+fuzzy.length+' 笔，冲突 '+conflicts.length+' 笔，无法识别 '+invalid+' 行。这些记录不会自动保存。')
-    if(risky&&stamps.length){
-      note='文件夹有待核对的记录，点此检查'
-      return
-    }
-    if(!stamps.length){
-      const choices=rows.length||funds.size?['确认导入','逐笔核对']:['逐笔核对']
-      const n=await ask('核对账单',info.join('\n'),choices)
-      if(n<0)return
-      if(choices[n]==='逐笔核对')return await fullBook(paths)
-    }
+    const choices=rows.length||funds.size?['确认导入','逐笔核对']:['逐笔核对']
+    const n=await ask('核对账单',info.join('\n'),choices)
+    if(n<0)return
+    if(choices[n]==='逐笔核对')return await fullBook(paths)
     if(!rows.length&&!funds.size&&!duplicates&&!skipped)throw Error('这份账单没有识别到可导入的记录。')
-    save(Reconcile.apply(b,plan,rows,stamps,id(),now().slice(0,10),stamps.length?'folder':'manual'))
+    save(Reconcile.apply(b,plan,rows,id(),now().slice(0,10)))
     if(rows.length)month=latest(rows)
     note='已新增 '+rows.length+' 笔，重复 '+duplicates+' 笔'
-    files=[];keys=[]
-  }
-  if(keys.length){
-    stage='读取账单文件夹'
-    try{await importBills(files,keys)}catch{note='文件夹未导入，点此核对'}
   }
   if(!note&&invalidDrafts)note='有 '+invalidDrafts+' 份异常草稿，已保留原文件。'
   async function records(rows){
@@ -235,12 +224,13 @@ async function nativeHome(){
       await ask('操作未完成',String(err.message||err),['返回账本'],false)
     }
   }
-  // 打开脚本就能处理已有草稿。取消只退出本次核对，草稿仍在。
-  if(pending().length){
+  // 列表即使只有一条也走图形核对页，保留日期等校验。
+  const inbox=pending()
+  if(inbox.length===1&&inbox[0].type!=='list'){
     stage='核对草稿'
     await perform(review)
   }
-  await perform(()=>fullBook([],[],[fault,keys.length?'有文件等待核对。关闭首页后，选择「检查文件夹账单」。':'',invalidDrafts?'有异常草稿，已保留原文件。':''].filter(Boolean).join('\n')))
+  await perform(()=>fullBook())
   month=latest(book().rows)||now().slice(0,7)
   for(;;){
     stage='打开本机账本'
@@ -248,7 +238,6 @@ async function nativeHome(){
     const sums=summary(rows),entries=[]
     const item=(label,action)=>entries.push({label,action})
     if(ds.length)item('待核对 · '+ds.length+' 份',review)
-    if(keys.length)item('检查文件夹账单',()=>fullBook(files,keys))
     item('记一笔',add)
     if(rows.length)item('查看明细 · '+rows.length+' 笔',()=>records(rows))
     item('操作按钮记账 · '+(b.quickLimit?'上限 '+money(b.quickLimit):'每笔核对'),quick)
@@ -269,7 +258,7 @@ async function nativeHome(){
       note,ds.length?'草稿未计入收支，点「待核对」处理。':''].filter(Boolean).join('\n')
     const n=await choose('合账 · '+month.replace('-',' 年 ')+' 月',message,entries.map(x=>x.label),'关闭')
     if(!entries[n])return
-    if(!keys.length)note=''
+    note=''
     await perform(entries[n].action)
   }
 }

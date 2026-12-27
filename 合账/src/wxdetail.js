@@ -46,8 +46,15 @@
     const repeat=product&&header.includes(product.replace(/\s/g,''))
     const shop=safeName(product)&&(/餐厅|食堂|面馆|小吃|咖啡|奶茶|饭店|餐饮|便利店|超市|书店|快餐|商行|药店/.test(product)||repeat)
     const merchant=shop?product:safeName(name)?name:safeName(product)?product:''
-    const funding=Ledger.fundingOf(field(s,'支付方式|付款方式'))||Ledger.fundingFromText(raw)||
-      (columns?rightLines.map(x=>Ledger.fundingOf(x)).find(Boolean):'')
+    // 分栏时，时间之后依次为商品、商户、收单机构、付款方式、交易单号。
+    // 严格用最后的交易单号校验位置，字段缺失时不能拿收单机构当作付款银行。
+    let funding=''
+    if(columns){
+      if(timeLine>=0&&/^42\d{26}$/.test((rightLines[timeLine+5]||'').replace(/\s/g,'')))
+        funding=Ledger.fundingOf(rightLines[timeLine+4])
+    }else if((s.match(/支付方式|付款方式/g)||[]).length===1){
+      funding=Ledger.fundingOf(field(s,'支付方式|付款方式'))||Ledger.fundingFromText(raw)
+    }
     // 仅使用明确标为交易单号的值。右栏失配时只认微信订单特征，不读取下方商户条码。
     const directOrder=s.match(/交易单号:?(42\d{26})(?!\d)/)?.[1]
     const order=directOrder||right.match(/(?:^|\D)(42\d{26})(?!\d)/)?.[1]||''

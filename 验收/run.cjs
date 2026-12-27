@@ -12,6 +12,19 @@ const a=(action)=>p.locator('[data-act="'+action+'"]').first().click(),snap=n=>p
 const read=async str=>{try{await p.getByText(str,{exact:false}).first().waitFor({timeout:2600})}catch{throw Error('Missing '+str+' in '+(await body()).slice(0,380)+' '+logs.join(' '))}}
 const overflow=async()=>assert.equal(await p.evaluate(()=>document.body.scrollWidth>window.innerWidth),false)
 const importFiles=async input=>{await a('import');await p.locator('#pick').setInputFiles(input);await read('核对导入')}
+// 模拟快捷指令识别后再次打开账本，只通过现有启动接口传入虚构草稿。
+// 不更改打包页面，实际核对、编辑和保存均走界面。
+let sequence=0
+const openDraft=async(message,type='list')=>{
+  const actual=await p.evaluate(async({message,uid})=>{
+    const {draft}=Capture.recognize(message,new Date(2026,11,27,12,0))
+    const saved=await BookStore.read()
+    if(!window.startBook(saved,[{...draft,uid}]))throw Error('无法载入测试草稿')
+    return draft.type||'single'
+  },{message,uid:'test-draft-'+(++sequence)})
+  assert.equal(actual,type)
+  await a('list');await a('inbox');await a('openpending')
+}
 const ff=['微信示例.xlsx','支付宝示例.csv'].map(n=>s('样例/'+n))
 await p.goto(u);await read('导入第一份账单')
 console.log(decodeURI(p.url()),await p.title())
@@ -38,40 +51,48 @@ const backup=JSON.parse(fs.readFileSync(file,'utf8'));assert.equal(backup.rows.l
 await a('import');await a('undo');await a('undoOK');await a('list');await read('导入第一份账单')
 await a('more');await p.locator('#restore').setInputFiles({name:'test.json',mimeType:'application/json',buffer:fs.readFileSync(file)})
 await read('确认恢复');await a('restoreOK');await read('65.85')
-await a('more');await a('text');await p.fill('#paste','微信支付\n账单详情\n便利店\n-12.30\n支付时间 2026-12-26 17:21:23\n支付成功')
-await a('recognize');await read('核对单笔详情');await a('submit');await read('78.15')
+await a('manual');await p.selectOption('#dsrc','微信');await p.selectOption('#dkind','expense')
+await p.fill('#dcents','12.30');await p.fill('#dname','便利店');await p.fill('#dtime','2026-12-26T17:21:23')
+await p.selectOption('#dfund','储蓄卡');await a('submit');await read('78.15')
+assert.equal(await p.locator('.entry').count(),11)
+await openDraft('微信支付\n账单详情\n便利店\n-12.30\n支付时间 2026-12-26 17:21:23\n支付成功','single')
+await read('核对单笔详情')
+assert.equal(await p.inputValue('#dcents'),'12.30');assert.equal(await p.inputValue('#dname'),'便利店')
+await a('submit');await read('可能已记过');await a('ignore');await read('78.15')
+assert.equal(await p.locator('.entry').count(),11)
 await p.locator('.entry').filter({hasText:'便利店'}).click();await a('delete');await a('deleteOK');await read('65.85')
 await a('mask');assert(!(await body()).includes('65.85'));await a('mask')
 await a('more');await a('demo');await p.setViewportSize({width:320,height:660});await overflow();await snap('窄屏')
 await p.setViewportSize({width:1366,height:900});await overflow();await snap('桌面')
-// 桌面和窄屏逐步验证。回到原账本，已导入虚构的两份官方明细。
-await a('import');await a('text');await a('sample');await a('recognize')
+// 退出演示，在原账本上测试单屏列表和已有账单交叉查重。
+await a('exit')
+await openDraft('微信支付\n全部账单\n校园食堂 -12.50\n2026年12月26日 12:08\n南门书店 -28.00\n2026年12月24日 17:48')
 await read('核对账单列表');await read('已选 2 笔');await overflow()
-await a('close');await a('exit')
+await a('close')
 await p.setViewportSize({width:320,height:660});await a('import');await overflow()
-await a('quick');await read('电脑预览');await overflow();await a('close')
-await a('text');await p.fill('#paste','验证码 123456\n¥1.00');await a('recognize');await read('敏感内容')
+await a('list');await a('more');await a('quick');await read('电脑预览');await overflow();await a('close')
+await assert.rejects(p.evaluate(()=>Capture.recognize('验证码 123456\n¥1.00')),/敏感内容/)
 const overlap='全部账单\n云杉咖啡 -13.50\n2026年12月25日 09:14\n松木超市 -5.25\n2026年12月24日 13:10'
-await p.fill('#paste',overlap);await a('recognize');await read('请先选择微信或支付宝')
+await openDraft(overlap);await read('请先选择微信或支付宝')
 assert(await p.locator('[data-act=addlist]').isDisabled())
 await p.selectOption('#lsource','微信');await read('已选 1 笔');await read('可能重复');await overflow()
 await snap('列表窄屏')
 await p.locator('[data-act=editline]').last().click();await p.fill('#lmoney','0');await a('saveLine');await read('请填写有效')
 await p.fill('#lmoney','5.25');await a('saveLine');await a('addlist');await read('71.10')
 await p.reload();await read('71.10')
-await a('import');await a('text');await p.fill('#paste','微信支付\n'+overlap);await a('recognize')
+await openDraft('微信支付\n'+overlap)
 await read('没有选中记录');assert(await p.locator('[data-act=addlist]').isDisabled());await a('close')
-await a('undo');await a('undoOK');await a('list');await read('65.85')
+await a('import');await a('undo');await a('undoOK');await a('list');await read('65.85')
 await p.setViewportSize({width:430,height:854})
 // 新建仅含列表记录的虚构账本，随后导入两份官方文件，不应重复计费。
 await a('import');await a('undo');await a('undoOK')
-await a('text');await p.fill('#paste','微信支付\n'+overlap);await a('recognize');await read('已选 2 笔')
+await openDraft('微信支付\n'+overlap);await read('已选 2 笔')
 await p.locator('.include').last().uncheck();await a('addlist');await read('13.50')
 await importFiles(ff);await read('默认不导入');assert.equal(await p.locator('.fuzzy').count(),1)
 await snap('对账查重')
 await p.check('.fuzzy');await read('65.85');await p.uncheck('.fuzzy');await read('52.35')
 await a('commit');await read('65.85');assert.equal(await p.locator('.entry').count(),10)
-console.log('Paste protection, platform required, narrow, repeated list, undo, list + official bills passed')
+console.log('Manual entry, shortcut drafts, sensitive text rejection, platform, narrow, repeated list, undo and file reconciliation passed')
 // 付款方式筛选、重新分类、导出和真实的页面恢复
 await a('stats');await read('钱从哪里扣');await p.locator('[data-act=fund][data-val="花呗"]').click()
 await read('17.65');assert.equal(await p.locator('.entry').count(),1)

@@ -2,21 +2,41 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
 const pkg=JSON.parse(fs.readFileSync(path.join(__dirname,'../合账.scriptable'),'utf8'))
 assert.equal(pkg.script,fs.readFileSync(path.join(__dirname,'../合账.js'),'utf8'))
 const mockFiles=new Map(),exported=[],events=[]
+const ocrZip=path.join(__dirname,'../ocr/hezhang-ocr-v1.zip')
+const ocrUrl='https://raw.githubusercontent.com/haunted-pickle-orbit/hezhang-ios/main/ocr/hezhang-ocr-v1.zip'
+const requested=[]
+let ocrAllowed=false,libraryAllowed=false
+// Scriptable 的 Request 替身只能打开验收目录旁的静态包，不会发出 HTTP 请求。
+class LocalRequest{
+ constructor(url){
+   this.url=url
+   requested.push(url)
+   if(!ocrAllowed||url!==ocrUrl)issues.push('非预期的识别包请求')
+ }
+ async load(){
+   assert.equal(this.url,ocrUrl)
+   assert.equal(this.method,'GET')
+   assert.equal(this.body,undefined)
+   assert.equal(this.headers,undefined)
+   assert.equal(this.onRedirect(),null)
+   assert.ok(ocrAllowed)
+   this.response={statusCode:200}
+   return {toBase64String:()=>fs.readFileSync(ocrZip).toString('base64')}
+ }
+}
 const fm={
+  libraryDirectory(){if(!libraryAllowed)throw Error('缓存目录暂不可读');return 'library'},
   joinPath:(a,b)=>a+'/'+b,documentsDirectory:()=>'documents',fileExists:p=>mockFiles.has(p),createDirectory:()=>{},listContents:p=>[...mockFiles.keys()].filter(s=>s.startsWith(p+'/')).map(k=>k.slice(p.length+1)),
   readString:p=>mockFiles.get(p),writeString:(p,v)=>mockFiles.set(p,v),move:(p,q)=>{mockFiles.set(q,mockFiles.get(p));mockFiles.delete(p)},
   remove:p=>mockFiles.delete(p),copy:(p,q)=>mockFiles.set(q,mockFiles.get(p)),fileSize:p=>fs.statSync(p).size/1024,read:p=>({toBase64String:()=>fs.readFileSync(p).toString('base64')}),fileName:p=>path.basename(p)
 }
-let browser,p,close,up,issues=[],folder=false,scheduleFolder=false,headlessRun=false
-const baseList=fm.listContents
+let browser,p,close,up,issues=[],headlessRun=false
 const sample=path.join(__dirname,'样例')
-fm.listContents=dir=>dir===sample?fs.readdirSync(dir):baseList(dir)
-fm.bookmarkExists=name=>name==='合账自动导入'?folder:name==='合账定时导入'&&scheduleFolder
-fm.bookmarkedPath=()=>sample
-fm.isDirectory=n=>fs.statSync(n).isDirectory()
-fm.modificationDate=n=>fs.statSync(n).mtime
+fm.bookmarkExists=name=>{issues.push('意外查询书签 '+name);return false}
+fm.bookmarkedPath=name=>{issues.push('意外访问书签 '+name);throw Error('不应访问书签')}
 class WebView{
  async loadHTML(html){
+   assert.ok(!headlessRun,'旧的定时导入参数不能启动后台解析')
    this.front=html.includes('window.__initial=JSON.parse(')
    this.shown=false
    // A new Scriptable WebView has its own JS realm. The worker and the main UI
@@ -112,7 +132,7 @@ const run=async(arg='',fileURLs=[],native=null,dialogs=[])=>{
    }
  }
  return vm.runInNewContext('(async()=>{'+pkg.script+'\n})()',{
-   WebView:View,Alert,FileManager:{local:()=>fm},DocumentPicker:{open:async()=>native.files,exportString:(body,name)=>exported.push({body,name})},
+   WebView:View,Alert,Request:LocalRequest,FileManager:{local:()=>fm},DocumentPicker:{open:async()=>native.files,exportString:(body,name)=>exported.push({body,name})},
    config:{runsInApp:!headlessRun,runsWithSiri:headlessRun},args:{shortcutParameter:arg,fileURLs},Script:{complete:()=>{},setShortcutOutput:m=>events.push(m)}
  })
 }
@@ -122,6 +142,7 @@ assert.ok(events[0].includes('待核对'));await run('交易失败\n¥3.00');ass
 browser=await chromium.launch({channel:'chrome',headless:true})
 async function start(files=[],dialogs=[]){
  p=await browser.newPage({viewport:{width:430,height:932},deviceScaleFactor:1,isMobile:true,hasTouch:true})
+ await p.route(/^https?:/i,route=>route.abort())
  p.on('console',m=>{if(m.type()==='error')issues.push(m.text())})
  p.on('pageerror',err=>issues.push(err.message));p.on('request',r=>issues.push(r.url()))
  p.setDefaultTimeout(3500)
@@ -139,31 +160,46 @@ async function start(files=[],dialogs=[]){
 }
 const a=act=>p.locator('[data-act="'+act+'"]').first().click()
 const wait=word=>p.getByText(word).first().waitFor()
-let end=await start()
+const settings=async action=>{
+ await p.locator('#nav [data-act=more]').click()
+ await p.locator('#sheet [data-act="'+action+'"]').click()
+}
+const singleDialogs=[]
+let end=await start([],singleDialogs)
+assert.equal(singleDialogs.length,1)
+assert.match(singleDialogs[0],/待核对/)
 await a('inbox');await a('openpending');await a('submit');await wait('已记一笔');await end()
 assert.equal(JSON.parse(fm.readString('documents/Hezhang-Local-v1/book.json')).rows.length,1)
 end=await start(['微信示例.xlsx','支付宝示例.csv'].map(x=>path.join(__dirname,'样例',x)))
 await wait('默认不导入');await a('commit');await wait('65.85')
 await p.waitForTimeout(80)
-await a('more');await a('backup')
+await settings('backup')
 await p.waitForTimeout(220)
 assert.equal(JSON.parse(exported[0].body).rows.length,10)
 await end()
 end=await start()
 await wait('22.96')
 await p.screenshot({path:path.join(__dirname,'手机模拟.png'),animations:'disabled'});await end()
-mockFiles.clear();folder=true
-end=await start();await wait('65.85')
-const saved=JSON.parse(fm.readString('documents/Hezhang-Local-v1/book.json'))
-assert.equal(saved.consumed.length,2);assert.equal(saved.rows.length,10);await end()
-end=await start();await wait('65.85');await a('import');await a('undo');await a('undoOK');await wait('已撤销');await end()
-end=await start();await wait('导入第一份账单');await end()
-console.log('Folder import, unchanged files skipped, undo survives restart')
+// 显式传入表格后必须手动确认，撤销后重启不会自动重新导入。
+mockFiles.clear()
+end=await start(['微信示例.xlsx','支付宝示例.csv'].map(name=>path.join(sample,name)))
+await p.locator('[data-act=commit]').waitFor()
+assert.equal(mockFiles.size,0,'确认前不能写入账本')
+await a('commit');await wait('已新增 10 笔')
+assert.equal(JSON.parse(fm.readString('documents/Hezhang-Local-v1/book.json')).rows.length,10)
+await end()
+end=await start();await wait('65.85');await a('import')
+assert.deepEqual(await p.locator('#page .tools [data-act]').evaluateAll(items=>items.map(i=>i.dataset.act)),['photos','pick'])
+assert.equal(await p.locator('#page [data-act=quick],[data-act=text],[data-act=schedule],#allowSync').count(),0)
+assert.doesNotMatch(await p.locator('#page').innerText(),/定时导入|打开时自动导入|合账自动导入/)
+await a('undo');await a('undoOK');await wait('已撤销');await end()
+end=await start();assert.equal(await p.locator('.entry').count(),0);await end()
+console.log('Manual import requires confirmation. Undo survives restart without bookmark access.')
 // 新版快捷指令与列表核对。用内存文件系统，实际运行打包后的脚本。
-mockFiles.clear();folder=false
+mockFiles.clear()
 const snap=async n=>{
- await p.evaluate(()=>Promise.all(document.getAnimations().map(x=>x.finished.catch(()=>{}))))
- return p.screenshot({path:path.join(__dirname,n+'.png')})
+ await p.evaluate(()=>Promise.all(document.getAnimations().filter(x=>x.effect?.getTiming().iterations!==Infinity).map(x=>x.finished.catch(()=>{}))))
+ return p.screenshot({path:path.join(__dirname,n+'.png'),animations:'disabled'})
 }
 const stored=()=>JSON.parse(fm.readString('documents/Hezhang-Local-v1/book.json'))
 const fits=async()=>assert.equal(await p.evaluate(()=>[document.body,document.querySelector('#sheet')].every(el=>el.scrollWidth<=el.clientWidth+1)),true)
@@ -175,22 +211,24 @@ await p.emulateMedia({colorScheme:'dark'})
 try{
  assert.equal(await p.evaluate(()=>matchMedia('(prefers-color-scheme: dark)').matches),true)
  await fits();await snap('新版空账本')
- await a('demo');await p.locator('.entry').first().waitFor()
+ await settings('demo');await p.locator('.entry').first().waitFor()
+ await p.locator('#page .pulse').first().waitFor()
+ assert.equal(await p.locator('#page .model').count(),0)
  await fits();await snap('新版首页')
- await p.locator('.model[data-act=stats]').click()
+ await p.locator('#nav [data-act=stats]').click()
  await wait('每日支出');await fits();await snap('新版统计')
  await a('list')
- await a('exit');await wait('导入第一份账单')
+ await settings('exit');assert.equal(await p.locator('.entry').count(),0)
 }finally{await p.emulateMedia({colorScheme:null})}
 assert.equal(mockFiles.size,0,'浏览演示账本不应写入本机文件')
-await a('import');await a('quick')
+await settings('quick')
 assert.equal(await p.locator('#qenable').isChecked(),false)
 await p.locator('#qenable').check()
 await p.fill('#qlimit','0');await a('savequick');await wait('上限可填')
 await p.fill('#qlimit','50');await p.locator('#sheet-title').click()
 await a('savequick');await wait('已保存')
 assert.equal(stored().quickLimit,5000)
-await a('quick');await fits();await snap('操作按钮设置');await a('close')
+await settings('quick');await fits();await snap('操作按钮设置');await a('close')
 // 已经开着账本，切去付款再回来。分别覆盖草稿、直接入账以及更新后继续保存。
 await a('list')
 await run(qr.replace('13.50','77.00'))
@@ -226,6 +264,11 @@ end=await start()
 await wait('有 3 笔待核对');await a('inbox');await a('openpending')
 await wait('已选 2 笔')
 assert.equal(await p.locator('.include:checked').count(),2)
+await a('listAll')
+assert.equal(await p.locator('.include:checked').count(),0)
+await a('listAll')
+assert.equal(await p.locator('.include:checked').count(),2)
+assert.equal(await p.locator('.include[data-hit]:checked').count(),0,'全选不可选回疑似重复项')
 await fits();await snap('列表核对')
 await p.locator('[data-act=editline]').nth(1).click();await p.fill('#lmoney','12.80')
 await a('saveLine');await wait('15.80')
@@ -237,12 +280,12 @@ end=await start()
 assert.equal(await p.locator('[data-act=inbox]').count(),0)
 await a('import');await a('undo');await a('undoOK');await wait('已撤销')
 assert.equal(stored().rows.length,2)
-await a('quick');await p.uncheck('#qenable');await a('savequick');await wait('已关闭直接入账')
+await settings('quick');await p.uncheck('#qenable');await a('savequick');await wait('已关闭直接入账')
 await end()
 await run(qr.replace('13.50','15.50'));assert.match(events.at(-1),/未开启/)
 assert.equal(stored().rows.length,2)
 console.log('Quick recording, limit, disable, pending queue, merchant memory, cross-source review, list edits, undo and restart passed.')
-// 微信消息卡片没有日期时，取消原生核对后仍应能在完整界面逐笔确认。
+// 微信消息卡片直接进入完整界面，日期缺失时要求确认。
 mockFiles.clear()
 const wxScreen=['微信支付','账单详情 >','橙云咖啡','使用测试银行储蓄卡 (0000) 支付','￥ 11.10',
   '账单详情 >','小舟餐厅','使用测试银行储蓄卡(0000)支付','¥ 6.05','账单详情 >','我的账单','支付服务','优惠'].join('\n')
@@ -250,10 +293,9 @@ await run(wxScreen)
 assert.match(events.at(-1),/已识别 2 笔.*11\.10.*6\.05.*尚未入账/)
 const dialogs=[]
 end=await start([],dialogs)
-assert.match(dialogs[0],/待核对/)
-assert.equal(dialogs.length,1,'取消核对后应直接打开完整界面')
+assert.deepEqual(dialogs,[],'列表不应先弹出原生核对')
 const savedCount=()=>fm.fileExists('documents/Hezhang-Local-v1/book.json')?stored().rows.length:0
-assert.equal(savedCount(),0,'关闭核对弹窗不能新增支出')
+assert.equal(savedCount(),0,'打开待核对列表不能新增支出')
 await wait('有 2 笔待核对');await a('inbox');await a('openpending')
 await wait('核对微信支付卡片')
 const includes=p.locator('.include'),dateConfirm=p.locator('#lconfirmdate'),addCards=p.locator('[data-act=addlist]')
@@ -282,55 +324,46 @@ end=await start()
 await wait('17.15')
 assert.equal(await p.locator('[data-act=inbox]').count(),0)
 await end()
-console.log('WeChat message cards, native cancellation, explicit date confirmation, totals and restart passed.')
-// 定时任务通过实际的 WebView 页面解析，未请求弹出窗口。
-async function checkSchedule(input){
- headlessRun=true
- p=await browser.newPage()
- p.on('pageerror',err=>issues.push(err.message));p.on('request',r=>issues.push(r.url()))
- p.on('console',m=>{if(m.type()==='error')issues.push(m.text())})
- const n=events.length
- await run(input)
- assert.equal(events.length,n+1)
- const last=events.at(-1)
- await p.close();headlessRun=false
- return last
-}
-mockFiles.clear()
-assert.match(await checkSchedule('预检账单'),/书签/)
-scheduleFolder=true
-assert.match(await checkSchedule('定时导入'),/未开启/)
-const realFolder=fm.listContents
-fm.listContents=dir=>dir===sample?[]:realFolder(dir)
-assert.match(await checkSchedule('预检账单'),/内置 2 笔样例识别成功/)
-assert.equal(mockFiles.size,0)
-fm.listContents=realFolder
-assert.match(await checkSchedule('预检账单'),/预计新增 10 笔/)
-assert.equal(mockFiles.size,0)
+console.log('WeChat message cards, direct list review, explicit date confirmation, totals and restart passed.')
+// 旧快捷指令只能收到停用提示。即使旧账本的授权仍在，也不读取文件夹或写入草稿。
+const legacyBook={...stored(),scheduleEnabled:true,consumed:['old-stamp']}
+fm.writeString('documents/Hezhang-Local-v1/book.json',JSON.stringify(legacyBook))
+const beforeLegacy=[...mockFiles]
+headlessRun=true
+try{
+ for(const command of ['定时导入',' 预检账单 ',['定时导入']]){
+   const count=events.length
+   await run(command)
+   assert.equal(events.length,count+1)
+   assert.match(events.at(-1),/已停用.*手动/)
+   assert.deepEqual([...mockFiles],beforeLegacy)
+ }
+}finally{headlessRun=false}
 end=await start()
-await a('import');await a('schedule');await p.check('#allowSync')
-await a('saveschedule');await wait('已允许')
+await wait('17.15')
+assert.equal(await p.evaluate(()=>typeof window.runSchedule),'undefined')
 await end()
-assert.equal(stored().scheduleEnabled,true)
-assert.match(await checkSchedule('定时导入'),/新增 10 笔/)
-assert.equal(stored().rows.length,10)
-assert.equal(stored().history[0].mode,'scheduled')
-assert.equal(stored().consumed.length,2)
-assert.match(await checkSchedule('定时导入'),/没有新账单/)
-assert.equal(stored().rows.length,10)
-end=await start()
-await wait('65.85');await a('import');await a('schedule');await wait('没有新账单');await fits()
-await snap('定时导入')
-await p.uncheck('#allowSync');await a('saveschedule');await wait('已关闭定时导入');await end()
-assert.match(await checkSchedule('定时导入'),/未开启/)
-console.log('Schedule dry-run, missing bookmark, enable, import without presentation, rerun and disable passed')
-mockFiles.clear();scheduleFolder=false
+assert.deepEqual([...mockFiles],beforeLegacy)
+console.log('Obsolete shortcut commands were rejected without importing or changing the old book.')
+mockFiles.clear()
 await run(qr+'\n付款方式：零钱')
 await run(alipay+'\n支付方式：花呗')
 await run('微信支付\n账单详情\n校园书店\n-12.00\n支付成功')
-end=await start()
+const multipleDialogs=[]
+end=await start([],multipleDialogs)
+assert.deepEqual(multipleDialogs,[],'多份草稿应直接进入完整界面')
 await wait('有 3 笔待核对');await a('inbox');await wait('已选 2 笔');await fits()
 await snap('集中核对')
+await a('allpending')
+assert.equal(await p.locator('.photoPick').count(),3)
+await fits()
+await a('close')
+await a('inbox')
+assert.equal(await p.locator('.pickdraft:checked').count(),2)
+await a('draftAll')
+assert.equal(await p.locator('.pickdraft:checked').count(),0)
+assert.equal(await p.locator('[data-act=commitInbox]').isDisabled(),true)
+await a('draftAll')
 assert.equal(await p.locator('.pickdraft:checked').count(),2)
 await p.locator('.pickdraft').first().uncheck();await wait('已选 1 笔')
 await p.locator('.pickdraft').first().check();await a('commitInbox')
@@ -384,6 +417,70 @@ for(const choice of [-1,0]){
 }
 await p.close()
 console.log('Fallback menu after WebView load failure, manual XLSX + CSV preview, cancel and commit passed.')
+// 保留刚导入的账本。识别包桥接在同一进程使用独立的模拟 Library 目录。
+const beforeOcr=[...mockFiles]
+const bookFiles=()=>[...mockFiles].filter(([name])=>!name.startsWith('library/Hezhang-OCR-v1/'))
+const bridge=(op,data)=>p.evaluate(([op,data])=>window.BookStore.post(op,data),[op,data])
+const expectedParts=Math.ceil(Math.ceil(fs.statSync(ocrZip).size/3)*4/524288)
+async function verifyPack(mode,copyLocal=false){
+ return p.evaluate(async({mode,copyLocal})=>{
+   const post=window.BookStore.post,engine=window.LocalOCR
+   const count=await post('ocrOpen',mode)
+   const width=524288,bytes=new Uint8Array(engine.size),parts=[]
+   let offset=0,verified=false
+   try{
+     for(let i=0;i<Number(count);i++){
+       const part=await post('ocrPart',i)
+       if(!part.length||part.length>width||i<Number(count)-1&&part.length!==width)throw Error('分片长度不符')
+       if(copyLocal)parts.push(part)
+       const chunk=atob(part)
+       for(let n=0;n<chunk.length;n++)bytes[offset++]=chunk.charCodeAt(n)
+     }
+     if(offset!==bytes.length)throw Error('识别包字节数不符')
+     engine.verify(bytes)
+     verified=true
+   }finally{await post('ocrFinish',verified)}
+   // 复用已核验的片段模拟本机选包，不把 ZIP 本体作为 Playwright 测试结果传回。
+   if(copyLocal){
+     await post('ocrStart',parts.length)
+     for(const part of parts)await post('ocrAppend',part)
+     await post('ocrFinish',true)
+   }
+   return count
+ },{mode,copyLocal})
+}
+assert.deepEqual(requested,[],'普通记账操作不应请求识别包')
+end=await start()
+await assert.rejects(bridge('ocrOpen','cache'),/识别包/)
+assert.equal(await bridge('refresh'),'', '缓存不可用时账本仍能刷新')
+libraryAllowed=true
+assert.equal(await bridge('ocrOpen','cache'),'')
+await assert.rejects(bridge('ocrOpen','https://invalid.example/'),/识别包/)
+await assert.rejects(bridge('ocrStart',65),/识别包/)
+assert.deepEqual(requested,[])
+ocrAllowed=true
+try{assert.equal(await verifyPack('download',true),String(expectedParts))}
+finally{ocrAllowed=false}
+assert.deepEqual(requested,[ocrUrl])
+assert.deepEqual(bookFiles(),beforeOcr)
+const cached=[...mockFiles.keys()].sort()
+// 按取消、部分写入、关闭窗口三条路径验证旧包不丢失。
+await bridge('ocrStart',1)
+await bridge('ocrAppend','UEsDBA==')
+await bridge('ocrFinish',false)
+await bridge('ocrStart',2)
+await assert.rejects(bridge('ocrFinish',true),/识别包/)
+assert.deepEqual([...mockFiles.keys()].sort(),cached)
+await bridge('ocrStart',1)
+await bridge('ocrAppend','UEsDBA==')
+await end()
+assert.deepEqual([...mockFiles.keys()].sort(),cached)
+end=await start()
+assert.equal(await verifyPack('cache'),String(expectedParts))
+assert.deepEqual(requested,[ocrUrl],'重开读缓存时不能再次下载')
+assert.deepEqual(bookFiles(),beforeOcr)
+await end()
+console.log('OCR package verified via local Request mock, chunk transfer, cache restart, failed replacements and ledger isolation passed.')
 assert.deepEqual(issues,[])
 console.log('Phone host simulation passed: single text draft + failure handling, native import / ambiguous match, persisted 10, export 10, restart, no network calls.')
 await browser.close()

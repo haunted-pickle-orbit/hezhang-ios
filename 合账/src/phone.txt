@@ -1,16 +1,19 @@
-// 合账 | Scriptable 离线版。只处理主动提供的文字、账单和专用文件夹书签。
+// 合账 | 账本与识别都在本机处理。仅在用户选择下载识别包时请求固定的静态文件。
 /*RECEIPT*/
-const scheduleMode=typeof args.shortcutParameter==='string'&&['定时导入','预检账单'].includes(args.shortcutParameter.trim())?args.shortcutParameter.trim():''
 let stage='读取本机账本'
 async function launch(){
+  const value=args.shortcutParameter
+  const input=Array.isArray(value)&&value.every(v=>typeof v==='string')?value.join('\n'):value
+  if(typeof input==='string'&&['定时导入','预检账单'].includes(input.trim())){
+    Script.setShortcutOutput('已停用文件夹自动导入。请打开合账，选择「导入账单」手动添加文件。')
+    return
+  }
   const fm=FileManager.local()
   const root=fm.joinPath(fm.documentsDirectory(),'Hezhang-Local-v1')
   if(!fm.fileExists(root))fm.createDirectory(root,true)
   const path=n=>fm.joinPath(root,n)
   const filename=path('book.json'),previous=path('previous.json')
   const readBook=()=>fm.fileExists(filename)?fm.readString(filename):''
-  const value=args.shortcutParameter
-  const input=Array.isArray(value)&&value.every(v=>typeof v==='string')?value.join('\n'):value
   if(!fm.fileExists(filename) && fm.fileExists(previous))fm.copy(previous,filename)
   let initial=readBook()
   let saved=initial?BookSchema.validate(JSON.parse(initial)):null
@@ -36,30 +39,6 @@ async function launch(){
   }
   const page=/*PAGE*/
   const js=v=>JSON.stringify(v).replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029')
-  const statusFile=path('schedule.json')
-  function folderFiles(name,strict){
-    if(!fm.bookmarkExists(name)){
-      if(strict)throw Error('请用快捷指令的「创建文件书签」动作添加“'+name+'”。')
-      return []
-    }
-    const dir=fm.bookmarkedPath(name)
-    if(!fm.isDirectory(dir))throw Error('文件书签应指向专用文件夹。')
-    const seen=new Set(saved?.consumed||[])
-    const found=[]
-    for(const name of fm.listContents(dir).sort()){
-      if(!/\.(?:xlsx|csv)$/i.test(name)||/^[.~]/.test(name))continue
-      const f=fm.joinPath(dir,name)
-      if(fm.isDirectory(f))continue
-      const modified=fm.modificationDate(f),size=fm.fileSize(f)
-      if(!modified||!Number.isFinite(size)||size<0){
-        if(strict){found.push({bad:true});continue}
-        throw Error('无法读取文件属性，请选用本机文件。')
-      }
-      const stamp=JSON.stringify([name,size,modified.getTime()])
-      if(!seen.has(stamp))found.push({stamp,f})
-    }
-    return found
-  }
   function packageFile(f,remaining){
     const size=fm.fileSize(f)
     if(!Number.isFinite(size)||size<0)throw Error('无法获取大小，请先把账单下载到本机。')
@@ -68,58 +47,6 @@ async function launch(){
     const length=body.length/4*3-(body.endsWith('==')?2:body.endsWith('=')?1:0)
     if(length>remaining)throw Error('文件过大，请分批导入。')
     return {name:fm.fileName(f,true),body,length}
-  }
-  if(scheduleMode){
-    const dry=scheduleMode==='预检账单'
-    if(!dry&&!saved?.scheduleEnabled){
-      Script.setShortcutOutput('定时导入未开启。请先在合账的导入页设置。')
-      return
-    }
-    const report={added:0,processed:0,failed:0,held:0,updated:0,duplicates:0,skipped:0}
-    let message=''
-    try{
-      const found=folderFiles('合账定时导入',true)
-      let remaining=4*1024*1024
-      const payload=[]
-      for(const item of found){
-        if(item.bad){report.failed++;continue}
-        if(payload.length>=8){report.held++;continue}
-        try{
-          const pack=packageFile(item.f,remaining)
-          remaining-=pack.length
-          payload.push({...pack,key:item.stamp})
-        }catch{report.failed++}
-      }
-      const selfTest=dry&&!found.length
-      if(payload.length||selfTest){
-        const worker=new WebView()
-        await worker.loadHTML(page)
-        // WKWebView 必须能序列化求值的最后一个表达式。异步结果只经 completion 回传文本。
-        const response=await worker.evaluateJavaScript('void Promise.resolve().then(()=>window.runSchedule('+js(saved)+','+js(payload)+','+dry+')).then(x=>{completion(JSON.stringify(x))},()=>{completion("{}")});true',true)
-        const result=JSON.parse(response)
-        if(selfTest&&result.selfTest){
-          Script.setShortcutOutput('预检通过。文件夹可读取，没有新账单。内置 2 笔样例识别成功，未写入账本。')
-          return
-        }
-        if(!result.report)throw Error('读取未完成，请在合账中手动导入。')
-        for(const k of Object.keys(report))report[k]+=result.report[k]
-        if(!dry&&report.processed){
-          if(!result.book)throw Error('未生成完整账本，已停止。')
-          persist(JSON.stringify(result.book))
-        }
-      }
-      const review=report.failed+report.held
-      message=(dry?'预检未写入。':'')+(found.length?((dry?'可处理 ':'已处理 ')+report.processed+' 份，'+(dry?'预计新增 ':'新增 ')+report.added+' 笔，重复 '+report.duplicates+' 笔。'):'没有新账单。')
-      if(report.updated)message+='补全付款方式 '+report.updated+' 笔。'
-      if(review)message+=review+' 份未处理，请在合账核对或分批导入。'
-    }catch(err){
-      message='未导入。'+(/书签|专用文件夹|账本已更新/.test(err.message)?err.message:'请检查快捷指令书签和本机文件，在合账中重试。')
-    }
-    if(!dry){
-      try{fm.writeString(statusFile,JSON.stringify({when:Date.now(),message}))}catch{}
-    }
-    Script.setShortcutOutput(message)
-    return
   }
   if(typeof input==='string' && input!=='选择账单' && (input.trim()||config.runsWithSiri)){
     let msg
@@ -186,16 +113,6 @@ async function launch(){
   }
   let files=(args.fileURLs||[]).filter(f=>!(/\.scriptable$/i.test(f)))
   if(input==='选择账单')files=await DocumentPicker.open(['public.data'])
-  let keys=[],fault='',last=null
-  try{if(fm.fileExists(statusFile))last=JSON.parse(fm.readString(statusFile))}catch{}
-  if(!files.length&&input!=='选择账单'&&config.runsInApp){
-    try{
-      const found=folderFiles('合账自动导入',false)
-      if(found.length>8)throw Error('一次最多 8 份。请分批放入导入文件夹。')
-      keys=found.map(x=>x.stamp)
-      files=found.map(x=>x.f)
-    }catch(err){fault='自动导入未执行，请检查文件书签或手动选择文件。'+err.message}
-  }
   function packFiles(paths){
     if(paths.length>8)throw Error('一次最多选择 8 个文件。')
     let budget=16*1024*1024
@@ -205,25 +122,124 @@ async function launch(){
       return pack
     })
   }
+  // 识别包与账本分开存放。只在当前窗口收到识别包操作后创建桥接。
+  function ocrBridge(closed){
+    const width=524288,max=64 // 64 段 Base64 对应最多 24 MiB 原文件
+    const url='https://raw.githubusercontent.com/haunted-pickle-orbit/hezhang-ios/main/ocr/hezhang-ocr-v1.zip'
+    const dir=fm.joinPath(fm.libraryDirectory(),'Hezhang-OCR-v1')
+    const file=name=>fm.joinPath(dir,name)
+    const manifest=file('current')
+    const part=(item,i)=>file(item.id+'-'+i+'.b64')
+    const validCount=n=>Number.isInteger(n)&&n>0&&n<=max
+    let active=null
+    function current(){
+      if(!fm.fileExists(manifest))return null
+      const m=/^(p[a-z0-9]+-[a-z0-9]+):([1-9]\d?)$/.exec(fm.readString(manifest))
+      return m&&validCount(+m[2])?{id:m[1],count:+m[2],mode:'cache'}:null
+    }
+    function remove(f){try{if(fm.fileExists(f))fm.remove(f)}catch{}}
+    function discard(item){
+      if(!item)return
+      for(let i=0;i<item.count;i++)remove(part(item,i))
+      remove(file(item.id+'.tmp'))
+    }
+    function cancel(){
+      if(active&&active.mode!=='cache')discard(active)
+      active=null
+    }
+    function begin(mode,count){
+      if(!validCount(count))throw Error('识别包大小不正确。')
+      if(!fm.fileExists(dir))fm.createDirectory(dir,true)
+      const id='p'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)
+      active={mode,count,id,written:0,read:new Set()}
+    }
+    function validPart(s,last){
+      if(typeof s!=='string'||!s.length||s.length>width||s.length%4)return false
+      if(!last&&s.length!==width)return false
+      return last?/^[A-Za-z0-9+/]+={0,2}$/.test(s):/^[A-Za-z0-9+/]+$/.test(s)
+    }
+    function append(s){
+      const i=active.written
+      if(i>=active.count||!validPart(s,i===active.count-1))throw Error('分片无效。')
+      const f=part(active,i)
+      fm.writeString(f,s)
+      if(fm.readString(f)!==s)throw Error('分片写入失败。')
+      active.written++
+    }
+    async function download(){
+      const request=new Request(url)
+      request.method='GET'
+      request.timeoutInterval=120
+      request.onRedirect=()=>null
+      const data=await Promise.race([request.load(),closed])
+      if(!data||request.response?.statusCode!==200)throw Error('下载失败。')
+      return data.toBase64String()
+    }
+    async function handle(op,data){
+      if(op==='ocrOpen'||op==='ocrStart')cancel()
+      if(op==='ocrOpen'){
+        if(data==='cache'){
+          const item=current()
+          if(!item)return ''
+          for(let i=0;i<item.count;i++)if(!fm.fileExists(part(item,i)))return ''
+          active=item
+        }else if(data==='download'){
+          // 下载后逐段暂存，前端读取时原始 Data 和长字符串已可释放。
+          const body=await download()
+          begin('download',Math.ceil(body.length/width))
+          for(let i=0;i<body.length;i+=width)append(body.slice(i,i+width))
+        }else throw Error('不支持的识别包来源。')
+        return String(active.count)
+      }
+      if(op==='ocrStart'){
+        begin('append',data)
+      }else if(op==='ocrAppend'){
+        if(active?.mode!=='append')throw Error('请重新选择识别包。')
+        append(data)
+      }else if(op==='ocrPart'){
+        if(!active||active.mode==='append'||!Number.isInteger(data)||data<0||data>=active.count)throw Error('分片序号无效。')
+        const s=fm.readString(part(active,data))
+        if(!validPart(s,data===active.count-1))throw Error('分片无效。')
+        if(active.read)active.read.add(data)
+        return s
+      }else if(op==='ocrFinish'){
+        if(data===false){cancel();return ''}
+        if(data!==true||!active)throw Error('请重新载入识别包。')
+        if(active.mode!=='cache'){
+          if(active.written!==active.count||(active.mode==='download'&&active.read.size!==active.count))throw Error('识别包不完整。')
+          // 前端核对 SHA-256 成功后再切换清单，失败或中途关窗保留上一版。
+          const old=current(),tmp=file(active.id+'.tmp'),info=active.id+':'+active.count
+          fm.writeString(tmp,info)
+          if(fm.readString(tmp)!==info)throw Error('缓存写入失败。')
+          fm.move(tmp,manifest)
+          active=null
+          discard(old)
+        }else active=null
+      }else throw Error('未知操作。')
+      return ''
+    }
+    return {handle,cancel}
+  }
   /*NATIVE*/
-  if(config.runsInApp&&input!=='选择账单'&&(!files.length||keys.length)){
+  if(config.runsInApp&&input!=='选择账单'&&!files.length){
     await nativeHome()
     return
   }
-  await fullBook(files,keys,fault)
-  async function fullBook(paths=[],keys=[],fault=''){
+  await fullBook(files)
+  async function fullBook(paths=[]){
   const w=new WebView()
   stage='载入完整界面'
-  let transfer=[]
+  let transfer=[],fault=''
   try{transfer=packFiles(paths)}catch(err){fault='请检查文件后重试。'+err.message}
   // 在 HTML 内自行启动，呈现前不向 WebView 求值。对 HTML 特殊字符和替换串分别转义。
-  const seed=js(js({saved,drafts,last,files:transfer,keys,fault})).replace(/</g,'\\u003c').replace(/>/g,'\\u003e').replace(/&/g,'\\u0026')
+  const seed=js(js({saved,drafts,files:transfer,fault})).replace(/</g,'\\u003c').replace(/>/g,'\\u003e').replace(/&/g,'\\u0026')
   await w.loadHTML(page.replace('null/*PRELOAD*/',()=> 'JSON.parse('+seed+')'))
   stage='显示账本'
-  let alive=true,revision=0
+  let alive=true,revision=0,ocr=null
   const shown=w.present(false).then(()=>{alive=false;return null})
   // 首屏由内嵌脚本生成。等过渡结束再监听保存请求，期间由页面排队。
   if(typeof Timer!=='undefined')await Promise.race([shown,new Promise(resolve=>Timer.schedule(450,false,()=>resolve(true)))])
+  try{
   while(alive){
     let cmd
     stage='等待账本操作'
@@ -250,21 +266,29 @@ async function launch(){
         if(cmd.revision!==revision)result=js({saved,drafts,revision})
       }else if(cmd.op==='export'){
         await DocumentPicker.exportString(cmd.data.body,cmd.data.name)
+      }else if(['ocrOpen','ocrPart','ocrStart','ocrAppend','ocrFinish'].includes(cmd.op)){
+        try{
+          if(!ocr)ocr=ocrBridge(shown)
+          result=await ocr.handle(cmd.op,cmd.data)
+        }catch{
+          if(ocr)ocr.cancel()
+          if(cmd.op==='ocrOpen'&&cmd.data==='download')throw Error('识别包下载失败。请检查网络和本机空间，或选择离线包。')
+          if(cmd.op==='ocrPart'||cmd.op==='ocrOpen')throw Error('识别包读取失败。请重新下载或选择离线包。')
+          throw Error('识别包未保存。请检查文件和本机空间后重试。')
+        }
       }else throw Error('未知操作')
     }catch(err){success=false;result=String(err.message||err)}
     stage='返回保存结果'
     if(alive)await w.evaluateJavaScript('window.replyMessage('+Number(cmd.id)+','+success+','+js(result)+');true')
   }
+  }finally{if(ocr)ocr.cancel()}
   }
 }
 try{await launch()}catch(err){
-  if(scheduleMode)Script.setShortcutOutput('合账任务失败，账本未确认。请在应用内检查。')
-  else {
   const a=new Alert()
   a.title='合账识别版 · '+stage
   a.message=String(err.message||err)
   a.addAction('关闭')
   await a.presentAlert()
-  }
 }
 Script.complete()

@@ -6,12 +6,7 @@ function quickSetup(){
     '<label id="qlabel" '+(enabled?'':'hidden')+'>单笔上限（元）<input id="qlimit" inputmode="decimal" maxlength="8" value="'+(enabled?book.quickLimit/100:50)+'"></label>':
     '<p class="banner">'+(demo?'正在演示，请先退出演示。':'这是电脑预览。')+' 在 iPhone 合账里打开此页，可以设置直接入账的金额上限。</p>'
   sheet('操作按钮记账',controls+
-    '<p class="bodycopy">在付款成功页长按一次操作按钮。仅当天、平台和商户明确、金额唯一且在上限内的普通人民币支出可直接入账。其他可识别记录留待核对。</p>'+
-    '<ol class="steps"><li><b>新建快捷指令</b><span>依次添加「截屏」和「从图像中提取文本」，再用「文本」接收识别结果。</span></li>'+
-    '<li><b>把文字交给合账</b><span>添加 Scriptable 的「运行脚本」，选「合账识别版」。Text Input 选上一步提取的文本。最后添加「显示通知」，内容选脚本结果。</span></li>'+
-    '<li><b>绑定侧边的操作按钮</b><span>在「设置 → 操作按钮 → 快捷指令」选刚建的指令。只在支付页或账单列表触发。</span></li></ol>'+
-    '<details class="tip"><summary>页面没写微信或支付宝怎么办？'+icon('ChevronRight')+'</summary><p>把「获取当前 App」放到截屏前。在「文本」首行写“合账来源：”，后接当前 App 的名称变量。换行后再插入提取的文字。两个变量请从快捷指令里选择。</p></details>'+
-    '<p class="bodycopy">需要你主动按键。合账不会在后台读取其他 App。截取账单列表时，整批都要核对。未识别到日期的即时付款页会使用当前时间。</p>'+
+    '<p class="subhint">在支付完成页长按操作按钮。只有当天信息完整的普通消费可以直接入账。</p>'+
     '<div id="qwarn"></div>'+btn(allowed?'savequick':'close',allowed?'保存设置':'知道了','primary full'))
   if(allowed)by('qenable').onchange=()=>by('qlabel').hidden=!by('qenable').checked
 }
@@ -26,17 +21,16 @@ function saveQuick(){
   }
   return save({...book,quickLimit:enabled?Math.round(+v*100):0},enabled?'已保存。请确认快捷指令已绑定。':'已关闭直接入账')
 }
-function paste(){
-  sheet('识别账单文字','<p class="bodycopy">可粘贴付款详情、账单列表或微信支付消息卡片的截屏文字，保留换行。列表请保留每笔的商户、金额和日期。卡片请保留付款方式和「账单详情」。请勿粘贴聊天、密码或验证码。</p>'+
-    '<label>一笔或整屏账单<textarea rows="7" maxlength="40000" id="paste" placeholder="微信支付&#10;校园食堂 -12.50&#10;今天 12:10&#10;城市地铁 -3.00&#10;今天 08:20"></textarea></label>'+
-    (demo?btn('sample','填入演示账单','link'):'')+'<div id="pastewarn"></div>'+btn('recognize','在本机识别','primary full'))
-}
-function recognize(){
-  try{
-    const {draft:d}=Capture.recognize(by('paste').value)
-    if(d.type==='list')return review(d)
-    draft(d)
-  }catch(err){by('pastewarn').innerHTML='<p class="banner warn">'+e(err.message)+'</p>'}
+function selectAllLines(){
+  const safe=[...panel.querySelectorAll('.include:not([data-hit])')]
+  const on=!safe.every(c=>c.checked)
+  panel.querySelectorAll('.include').forEach(c=>{
+    c.checked=on&&!c.hasAttribute('data-hit')
+    if(c.checked)listDraft.excluded.delete(+c.value)
+    else listDraft.excluded.add(+c.value)
+  })
+  if(by('lconfirmdate'))by('lconfirmdate').checked=false
+  updateList()
 }
 function review(data){
   const cards=data.cards===true
@@ -49,7 +43,7 @@ function review(data){
     (missing.length?'<p class="banner warn">标有「仅日期」的卡片缺少完整时间，初始日期用截图当天占位。请对照微信账单，改成实际交易日期。不会推算具体时间。</p>':'')+
     (missing.length>1?'<label>统一修改「仅日期」卡片的交易日期<input type="date" id="lcardday"></label>':'')+
     (data.skipped?'<p class="banner warn">另有 '+data.skipped+' 行未能配对或状态异常，请对照原图。</p>':'')+
-    '<div id="lcards"></div>'+
+    btn('listAll','全选','link')+'<div id="lcards"></div>'+
     (data.uid?btn('ignore','忽略这组记录','link danger',data.uid):'')+
     '<div class="checkbottom"><div id="ltotal" role="status"></div>'+
     (missing.length?'<div id="lconfirmwrap"><label class="previewcheck"><input type="checkbox" id="lconfirmdate">我已核对所选记录的实际交易日期</label></div>':'')+
@@ -77,13 +71,13 @@ function paintList(){
     index.add(r)
     const when=cards&&r.needsDate?r.date.slice(0,10)+' · 仅日期':r.date.slice(0,16)
     const funding=cards&&r.funding?' · '+e(r.funding):''
-    return '<div class="checkrow"><div class="row"><input type="checkbox" aria-label="选择第 '+(i+1)+' 笔" class="include" value="'+i+'" '+(hit||excluded.has(i)?'':'checked')+'>'+
+    return '<div class="checkrow"><div class="row"><input type="checkbox" aria-label="选择第 '+(i+1)+' 笔" class="include" '+(hit?'data-hit="1" ':'')+'value="'+i+'" '+(hit||excluded.has(i)?'':'checked')+'>'+
       '<button type="button" class="row grow expand" data-act="editline" data-val="'+i+'"><span class="grow"><b>'+e(r.merchant)+'</b><small>'+e(when)+' · '+names[r.kind]+funding+'</small></span><b>'+money(r.cents)+'</b>'+icon('ChevronDown')+'</button></div>'+
       (hit?'<p class="maybe">可能重复，已取消勾选　'+e(hit.merchant)+' · '+e(hit.date.slice(5,cards&&hit.date.endsWith(' 00:00:00')?10:16))+'</p>':'')+'<div id="ledit'+i+'" hidden></div></div>'
   }).join('')
   by('lcards').onchange=event=>{
     const n=event.target
-    if(cards&&n.classList.contains('include')){
+    if(n.classList.contains('include')){
       if(n.checked)excluded.delete(+n.value)
       else excluded.add(+n.value)
       if(by('lconfirmdate'))by('lconfirmdate').checked=false
@@ -104,7 +98,7 @@ function editLine(i){
       '<label>交易时间<input id="ldate" type="datetime-local" step="1" value="'+e(r.date.replace(' ','T'))+'"></label>')+
     '<div id="lwarn"></div><div class="actions">'+btn('cancelLine','取消','secondary',i)+btn('saveLine','完成修改','primary',i)+'</div>'
   by('lsource').disabled=true
-  panel.querySelectorAll('.expand,.include,#lcardday,#lconfirmdate,[data-act="addlist"]').forEach(b=>b.disabled=true)
+  panel.querySelectorAll('[data-act="listAll"],.expand,.include,#lcardday,#lconfirmdate,[data-act="addlist"]').forEach(b=>b.disabled=true)
   div.scrollIntoView({block:'nearest'})
 }
 function finishLine(i,saveLine){
@@ -121,6 +115,7 @@ function finishLine(i,saveLine){
   }
   const checked=[...panel.querySelectorAll('.include')].map(n=>n.checked)
   by('lsource').disabled=false
+  panel.querySelector('[data-act="listAll"]').disabled=false
   if(listDraft.cards){
     if(by('lcardday'))by('lcardday').disabled=false
     return paintList()
@@ -145,6 +140,9 @@ function updateList(){
     by('lconfirmwrap').hidden=!needsDate
     by('lconfirmdate').disabled=!needsDate||by('lsource').disabled
   }
+  const all=panel.querySelector('[data-act="listAll"]'),safe=panel.querySelectorAll('.include:not([data-hit])')
+  all.disabled=!safe.length||by('lsource').disabled
+  all.textContent=safe.length&&[...safe].every(c=>c.checked)?'取消全选':'全选'
   add.disabled=!canAddLines(rows)
   by('ltotal').textContent=!listDraft.source?'请先选择微信或支付宝':!rows.length?'没有选中记录，未入账':'已选 '+rows.length+' 笔　净支出 '+money(t.net)+'　收入 '+money(t.income)
 }

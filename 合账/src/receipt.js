@@ -7,7 +7,7 @@
   const normal = /(?:付款金额|支付金额|转账金额|交易金额|收款金额|消费金额|收入金额|支出金额|收款成功|支付成功|付款成功|交易成功|退款成功|转账成功|收款|收入|支出|金额)/
   const amountLabel = new RegExp('^(' + paid.source + '|' + normal.source + '):?')
   const secondary = /^(?:原价|优惠|已优惠|立减|商家优惠|折扣|减免|红包抵扣|抵扣|券抵扣|小计|原订单|原交易|订单金额|商品金额|商品总价|应付|合计|手续费|服务费|可用余额|剩余|账户余额|零钱余额|余额[:¥\d]|节省|已节省|累计|奖励|返现|返券|再领|可领|满减)/
-  const meta = /^(?:交易时间|付款时间|支付时间|创建时间|转账时间|收款时间|退款时间|交易单号|交易号|订单号|商户单号|商家订单号|商户订单号|付款方式|支付方式|收款方式|商品说明|当前状态|交易状态|备注|商户全称|交易对方|收款方|付款方)/
+  const meta = /^(?:交易时间|付款时间|支付时间|创建时间|转账时间|收款时间|退款时间|交易单号|交易号|订单号|商户单号|商家订单号|商户订单号|付款方式|支付方式|收款方式|扣款方式|收\/?付款方式|(?:付款|扣款|支付)账户|(?:付款|扣款|收款)银行|商品说明|当前状态|交易状态|备注|商户全称|交易对方|收款方|付款方)/
   const value = /^([+-]?)((?:¥|人民币|RMB|CNY)?)([+-]?)((?:\d{1,3}(?:,\d{3}){1,3}|\d{1,12}))(?:\.(\d{1,2}))?(元|人民币|CNY|RMB)?$/i
   const clean = s => s.replace(/^[\s:：]+|[\s>›»]+$/g, '')
 
@@ -72,7 +72,10 @@
       field(lines, kind === 'income' ? /^(?:付款方(?!式)|付款人|转账来自|来自)/ : /^(?:收款方(?!式)|收款人|转账给|付款给|支付给)/),
       field(lines, /^(?:商户全称|商家全称|收款商户)/)
     ]
-    const nearby = [index - 1, index - 2, index + 1, index - 3].filter(j=>!/^(?:付款方式|支付方式|收款方式|扣款账户|收\/付款方式)[:：]?$/.test(lines[j-1]||'')).map(j => clean(lines[j] || ''))
+    const nearby = [index - 1, index - 2, index + 1, index - 3]
+      .filter(j => !/^(?:收单机构|支付服务机构|(?:付款|支付|收款|扣款|收\/?付款)方式|(?:扣款|付款|支付)账户|(?:付款|收款|扣款)银行):?$/.test((lines[j-1] || '').replace(/\s/g,'')))
+      .map(j => clean(lines[j] || ''))
+      .filter(s => !globalThis.Ledger?.fundingOf(s))
     return named.concat(nearby).find(valid) || ''
   }
 
@@ -127,8 +130,9 @@
     const ali = /支付宝|花呗|余额宝|蚂蚁金服/.test(body)
     const orderText = field(lines, /^(?:微信支付|支付宝)?(?:交易单号|交易订单号|交易号|订单号|转账单号)/).replace(/\s/g, '')
     const order = /^[a-zA-Z0-9_-]{6,64}$/.test(orderText) && /\d/.test(orderText) ? orderText : ''
+    const funding = globalThis.Ledger?.fundingFromText(body)
     return { source: wx === ali ? '' : wx ? '微信' : '支付宝', merchant: merchantOf(lines, best.i, kind),
-      date: dateOf(lines, now, kind), cents: best.cents, kind, order }
+      date: dateOf(lines, now, kind), cents: best.cents, kind, order, ...(funding ? { funding } : {}) }
   }
 
   globalThis.Receipt = { parse }

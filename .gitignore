@@ -26,7 +26,7 @@
 !/验收/手机模拟.png
 !/验收/付款方式.png
 !/验收/付款方式窄屏.png
-!/验收/定时导入.png
+!/验收/相册导入.png
 !/验收/集中核对.png
 !/验收/首次使用.png
 !/验收/明细.png
@@ -37,6 +37,10 @@
 !/验收/窄屏.png
 !/验收/桌面.png
 *.zip
+!/ocr/
+/ocr/*
+!/ocr/hezhang-ocr-v1.zip
+*.tgz
 *.log
 *.xlsx
 *.csv

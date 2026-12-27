@@ -38,6 +38,16 @@ test('文字合并为一行、中文插空格、货币符号和小数位拆行�
   assert.equal(y.rows[0].funding, '零钱通')
 })
 
+test('两笔分别使用不同银行，逐笔保留付款行，不保留原文与卡尾号', () => {
+  const text = screen.replace('测试银行', '中国农业银行').replace('测试银行储蓄卡', '工行信用卡')
+  for (const s of [text, text.replace(/\s/g, '')]) {
+    const r = parse(s)
+    assert.deepEqual(r.rows.map(t => t.funding), ['农业银行储蓄卡', '工商银行信用卡'])
+    assert.deepEqual(r.rows.map(t => t.needsDate), [true, true])
+    assert.doesNotMatch(JSON.stringify(r), /0000|储蓄卡\(|信用卡\(|中国农业|使用/)
+  }
+})
+
 test('单张完整卡可读，残缺前卡或后卡不与相邻卡片拼接', () => {
   const x = parse(head + '使用测试银行信用卡(0000)支付\n¥90.00' + next + first + next + '另一家店\n使用零钱支付')
   assert.equal(x.rows.length, 1)

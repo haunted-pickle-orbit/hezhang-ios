@@ -35,6 +35,22 @@ test('微信识别列顺序与标签值分行，零钱、信用卡识别；不�
    assert.equal(decide(text.replace('示例银行储蓄卡(9876)',funding)).row.funding,funding)
  }
 })
+test('收单行与付款行不同时只认支付方式对应的银行，列错位时不猜',()=>{
+ const rows=fields.map(([label,value])=>[label,label==='收单机构'?'中国工商银行':label==='支付方式'?'中国农业银行储蓄卡(0000)':value])
+ const paired=header+rows.map(x=>x.join(' ')).join('\n')+footer
+ const cols=header+rows.map(x=>x[0]).join('\n')+'\n'+rows.map(x=>x[1]).join('\n')+footer
+ for(const s of [paired,paired.replace(/\s/g,''),cols]){
+   const x=decide(s)
+   assert.equal(x.status,'saved',x.draft?.reason)
+   assert.equal(x.row.funding,'农业银行储蓄卡')
+   assert.equal(decide(s.replace('中国农业银行储蓄卡(0000)','零钱')).row.funding,'零钱')
+   assert.equal(decide(s.replace('中国农业银行储蓄卡(0000)','中国建设银行')).row.funding,'建设银行')
+   const missing=decide(s.replace('中国农业银行储蓄卡(0000)',''))
+   assert.equal(missing.status,'pending')
+   assert.equal(missing.draft.funding,undefined)
+   assert.doesNotMatch(JSON.stringify(x.row),/工商银行|中国农业|储蓄卡\(/)
+ }
+})
 test('同单号去重，已关闭和超过上限不直接保存，正常退款和混合金额保持警惕',()=>{
  const b=decide(text).book
  assert.equal(decide(text,b).status,'duplicate')

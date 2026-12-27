@@ -27,7 +27,6 @@ header .icon svg{width:28px;height:28px}
 .chip{font-weight:500;display:inline-flex;align-items:center;justify-content:center;background:#f1f1f4;gap:6px;padding:0 14px;height:33px;border-radius:20px;font-size:15px;white-space:nowrap}
 .chip.on{background:#202023;color:white}
 .dot{width:10px;height:10px;border-radius:50%;display:inline-block;flex:none}
-.wx{background:#08c35a}.ali{background:#237dff}
 .filters .icon{margin-left:auto;margin-right:-2px}
 .entry{display:flex;width:100%;min-height:60px;text-align:left;gap:14px;border-bottom:1px solid var(--line);padding:7px 0}
 .entry:last-child{border-bottom:0}
@@ -36,7 +35,6 @@ header .icon svg{width:28px;height:28px}
 .dhead b{font-size:17px}
 .dhead span{font-size:14px;color:var(--muted)}
 .tile{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;flex-shrink:0;color:#4839bb;background:#eae6ff}
-.tile.tea{background:#eae6ff;color:#3b28b6}.tile.food{background:#fce8ef;color:#492038}.tile.train{background:#e0eaff;color:#182e75}.tile.money{background:#d9f8ee;color:#09563e}.tile.misc{background:#fff0d8;color:#865314}
 .entry b,.entry small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .entry b{font-size:16.5px;line-height:1.4}
 .entry small{font-size:13px;margin-top:2px}
@@ -48,12 +46,6 @@ header .icon svg{width:28px;height:28px}
 .active,.link{color:var(--brand)}
 .link{font-size:15px;font-weight:550;min-height:42px}
 .danger{color:#bd293d}
-.importbox{border-radius:16px;background:linear-gradient(145deg,#f0efff,#e8e7ff);text-align:center;padding:30px 12px 26px}
-.importbox .bigicon{color:#493cd4;width:98px;height:98px;display:grid;place-items:center;margin:auto;background:#ffffffaf;border-radius:25px}
-.bigicon svg{width:58px;height:58px;stroke-width:1.65}
-.importbox h2{font-size:clamp(19px,5.5vw,24px);margin:12px 0 4px}
-.importbox p{color:#58585f;font-size:16px}
-.importbox .primary{font-size:19px;width:73%;max-width:310px;margin-top:20px}
 .section{margin:24px 6px 0}
 .section h2{margin-bottom:10px}
 details, .hist{border-bottom:1px solid var(--line)}
@@ -109,17 +101,9 @@ h1,h2,.entry b,.total,.amt,.dhead b{font-family:-apple-system,BlinkMacSystemFont
 @media(max-width:340px){.hist{font-size:12px}.shead h2{font-size:19px}.row{gap:6px}}
 
 
-.smallbox{display:flex;align-items:center;gap:12px;padding:20px 16px;text-align:left}
-.smallbox h2{font-size:18px;margin:0 0 4px}
-.smallbox p{font-size:13px}
-.smallbox .bigicon{width:49px;height:53px;border-radius:14px}
-.smallbox .bigicon svg{width:31px;height:31px}
-.smallbox .primary{margin:0;width:auto;min-height:42px;font-size:15px;flex:none;padding:8px 15px}
 .tools{padding:4px 6px 0}
 .tool{padding:14px 0}
 .tool .tile{width:42px;height:42px}
-.tool:nth-child(2) .tile{background:#e1f6ef;color:#118063}
-.tool:nth-child(3) .tile{background:#edf1fa;color:#495c94}
 .tool small,.switchline small,.checkrow small{display:block;font-size:13px;margin-top:4px}
 .tools+.section{margin-top:22px}
 .switchline{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--soft);color:var(--ink);padding:15px 14px;border-radius:15px;margin:0 0 15px;font-size:16px}
@@ -128,14 +112,7 @@ h1,h2,.entry b,.total,.amt,.dhead b{font-family:-apple-system,BlinkMacSystemFont
 .switchline input:before{content:'';width:24px;height:24px;display:block;background:#fff;border-radius:50%;box-shadow:0 1px 3px #14142b26}
 .switchline input:checked:before{transform:translateX(20px)}
 #qlabel{margin-bottom:14px}
-.steps{padding:0;counter-reset:step;list-style:none}
-.steps li{position:relative;counter-increment:step;padding-left:38px;margin:18px 0}
-.steps li:before{content:counter(step);position:absolute;left:0;top:0;font-weight:700;color:var(--brand);background:var(--soft);display:grid;place-items:center;width:27px;height:27px;border-radius:10px}
-.steps span{display:block;margin-top:5px;font-size:14px;color:var(--muted);line-height:1.6}
 .sourcepick{justify-content:space-between;margin-bottom:14px}
-.tip{margin-bottom:14px;border-top:1px solid var(--line)}
-.tip summary{font-size:15px;font-weight:600;color:var(--brand);min-height:46px}
-.tip svg{flex:none}
 .sourcepick select{max-width:52%}
 .checkrow{padding:13px 0;border-bottom:1px solid var(--line)}
 .checkrow .row{gap:10px}
@@ -149,7 +126,7 @@ h1,h2,.entry b,.total,.amt,.dhead b{font-family:-apple-system,BlinkMacSystemFont
 .checkbottom .primary{margin-top:10px}
 #lcards{padding-bottom:2px}
 #lcards input,#lcards select{scroll-margin-bottom:130px}
-@media(max-width:380px){.smallbox{padding:16px 10px;gap:8px}.smallbox .primary{padding:8px 10px}.smallbox .bigicon{width:40px;height:47px}.smallbox p{font-size:12px}.smallbox h2{font-size:17px}.checkrow .row{gap:6px}#sheet{padding-left:15px;padding-right:15px}}
+@media(max-width:380px){.checkrow .row{gap:6px}#sheet{padding-left:15px;padding-right:15px}}
 
 .fundview h2{margin:0}
 .fundbar{height:12px;display:flex;gap:2px;border-radius:5px;overflow:hidden;margin:13px 0 5px}
@@ -166,6 +143,5 @@ h1,h2,.entry b,.total,.amt,.dhead b{font-family:-apple-system,BlinkMacSystemFont
 .draftitem .attention{color:#8b4514;background:#fff4e8;border-radius:9px;padding:7px 9px}
 .draftitem+.checkbottom{border:0}
 #draftsum{font-size:14px;text-align:center;line-height:1.55;overflow-wrap:anywhere}
-#allowSync{flex:none}
 .hist>span:nth-child(2){font-size:13px}
 @media(max-width:365px){.draftitem .row{gap:6px}.draftitem small{font-size:12px}.hist>span:nth-child(2){font-size:12px}}

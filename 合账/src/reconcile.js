@@ -1,4 +1,4 @@
-// 手选文件、打开时导入和定时导入使用同一套记录判断规则。
+// 手选微信和支付宝对账文件。先核对差异，再写入用户确认的交易。
 ;(() => {
   'use strict'
   const manual = r => !r.batch || r.via==='list' || r.via==='inbox'
@@ -14,10 +14,11 @@
       for(const r of p.records){
         const prev=existing.get(r.id)
         if(prev){
-          if(prev.cents!==r.cents||prev.kind!==r.kind)conflicts.push({before:prev,after:r})
+          if(prev.source!==r.source||prev.cents!==r.cents||prev.kind!==r.kind)conflicts.push({before:prev,after:r})
           else{
             duplicates++
-            if(!prev.funding&&r.funding&&Ledger.fundings.includes(r.funding))funds.set(prev.id,r.funding)
+            const funding=Ledger.fundingUpgrade(funds.get(prev.id)||prev.funding,r.funding)
+            if(funding)funds.set(prev.id,funding)
           }
           continue
         }
@@ -30,35 +31,16 @@
     }
     return {rows,fuzzy,pairs,conflicts,summaries,invalid,duplicates,skipped,funds}
   }
-  function apply(book,plan,incoming,keys,batch,date,mode='manual'){
+  function apply(book,plan,incoming,batch,date){
     const arr=book.rows.concat(incoming.map(r=>({...r,batch})))
-    const rows=plan.funds.size?arr.map(r=>r.funding||!plan.funds.has(r.id)?r:{...r,funding:plan.funds.get(r.id)}):arr
+    const rows=plan.funds.size?arr.map(r=>{
+      const funding=plan.funds.has(r.id)&&Ledger.fundingUpgrade(r.funding,plan.funds.get(r.id))
+      return funding?{...r,funding}:r
+    }):arr
     const sources=new Set(incoming.map(r=>r.source))
     const source=sources.size===2?'两个平台':sources.has('微信')?'微信支付':'支付宝'
-    const h={id:batch,source,date,n:incoming.length,mode}
-    const consumed=[...new Set([...(book.consumed||[]),...keys])]
-    return BookSchema.validate({...book,rows,consumed,history:incoming.length?[h,...book.history]:book.history})
+    const h={id:batch,source,date,n:incoming.length,mode:'manual'}
+    return BookSchema.validate({...book,rows,history:incoming.length?[h,...book.history]:book.history})
   }
-  // 定时运行按文件跳过异常，未写入的文件不打上已处理标记。
-  function scheduled(book,parts,batch,date){
-    let current=book
-    const accepted=[],keys=[],report={added:0,duplicates:0,held:0,failed:0,updated:0,skipped:0,processed:0}
-    const seen=new Set(book.consumed||[])
-    for(const part of parts){
-      if(!part.key||seen.has(part.key))continue
-      if(!part.parsed){report.failed++;continue}
-      const p=plan(current,[part.parsed])
-      if(p.invalid||p.fuzzy.length||p.conflicts.length||!(p.rows.length+p.duplicates+p.skipped)){
-        report.held++
-        continue
-      }
-      keys.push(part.key);seen.add(part.key);accepted.push(part.parsed)
-      current=apply(current,p,p.rows,[part.key],batch,date,'scheduled')
-    }
-    if(!keys.length)return {book,report}
-    const p=plan(book,accepted)
-    Object.assign(report,{processed:keys.length,added:p.rows.length,duplicates:p.duplicates,updated:p.funds.size,skipped:p.skipped})
-    return {book:apply(book,p,p.rows,keys,batch,date,'scheduled'),report}
-  }
-  globalThis.Reconcile=Object.freeze({plan,apply,scheduled})
+  globalThis.Reconcile=Object.freeze({plan,apply})
 })()

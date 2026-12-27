@@ -1,5 +1,6 @@
 """Short-lived, read-only LAN download for the packaged Scriptable file."""
 import base64
+import hashlib
 import html
 import ipaddress
 import os
@@ -19,6 +20,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote
 
 PACKAGE = Path(__file__).resolve().parent.parent / '合账识别版.scriptable'
+OCR_PACKAGE = PACKAGE.parent / 'ocr' / 'hezhang-ocr-v1.zip'
+OCR_SHA256 = 'a423ae52c6c545eb043d40d8cd681f9f0a1134e4737766ab52376325543e873a'
 NETWORKS = tuple(map(ipaddress.ip_network, ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')))
 LIFETIME = 15 * 60
 
@@ -82,16 +85,29 @@ main{{margin:24px auto;padding-bottom:20px}}h1{{margin:6px 0 12px}}p{{margin:10p
 </style></head><body><main><strong>合账</strong><h1>{title}</h1>{content}</main></body></html>'''
 
 
-def phone_page(path):
-    return layout('安装到 iPhone', f'''
-<p>1. 在 Safari 中打开本页。先从 <a rel="noreferrer" href="https://apps.apple.com/cn/app/scriptable/id1405459188">App Store 安装 Scriptable</a>，打开一次后回到这里。</p>
-<p>2. 点下方按钮，在 Safari 中选「下载」。0.4.0 保留本机账本和草稿。旧版用户建议先导出备份，无需卸载 Scriptable。</p>
+def offline_pack():
+    # 只提供和手机端校验值一致的固定识别包，缺失或损坏不影响脚本传输。
+    try:
+        if (not OCR_PACKAGE.is_file() or OCR_PACKAGE.is_symlink()
+                or OCR_PACKAGE.resolve() != OCR_PACKAGE or OCR_PACKAGE.stat().st_size != 17281240):
+            return None
+        data = OCR_PACKAGE.read_bytes()
+        return data if hashlib.sha256(data).hexdigest() == OCR_SHA256 else None
+    except (OSError, RuntimeError):
+        return None
+
+
+def phone_page(path, ocr_path=None):
+    offline = (f'<p><a href="{ocr_path}" download="hezhang-ocr-v1.zip">备用 · 下载离线识别包</a></p>'
+               if ocr_path else '')
+    return layout('合账识别版 0.5.0', f'''
+<p>先<a rel="noreferrer" href="https://apps.apple.com/cn/app/scriptable/id1405459188">安装 Scriptable</a>。升级前请备份旧账本。</p>
 <a class="button" href="{path}" download="合账识别版.scriptable">下载合账识别版.scriptable</a>
-<p>3. 在 Safari 下载列表或「文件」中打开下载项，用 Scriptable 导入并运行「合账识别版」。若看到文件预览，点「分享」选择 Scriptable。若进入代码编辑器，点右下角 ▶。</p>
-<p>4. 有草稿时先弹窗核对，也可点「先看账本」。随后进入支持浅色和深色的首页，底部有「明细」「统计」「＋记一笔」「导入」「更多」。关闭首页后回到备用菜单。</p>
-<p>已有快捷指令只需在「运行脚本」中改选刚导入的「合账识别版」。首次设置请点「导入 → 操作按钮记账」。要定时读取已导出的表格，点「导入 → 定时导入」。</p>
-<p>微信支付消息卡片只生成草稿，缺少完整时间时请核实预填日期。要识别单笔，请点进「账单详情」，让金额、支付状态和支付时间同时显示。</p>
-<hr><small>文件来自你的电脑。下载完即可关闭电脑上的传输窗口。此页面只提供安装文件，不接收账单、密码或其他个人数据。</small>''').encode('utf-8')
+<p>在 Safari 下载列表打开文件，用 Scriptable 导入并运行。已有快捷指令请改选新脚本。</p>
+<p><strong>导入 → 相册截图</strong> 可批量识别。首次请手动下载或选择本机的离线识别包（约 17.3 MB）。</p>
+{offline}
+<small>也可导入表格或用操作按钮记账。无法全自动记账，尚未在真机验证。</small>
+<hr><small>此页只提供安装文件，不接收账单。下载后可关闭电脑上的传输窗口。</small>''').encode('utf-8')
 
 
 def desktop_page(url, payload=None):
@@ -119,7 +135,7 @@ def desktop_page(url, payload=None):
         z.writestr(PACKAGE.name, payload if payload is not None else PACKAGE.read_bytes())
     encoded = base64.b64encode(pack.getvalue()).decode("ascii")
     address = url.split('/')[2].split(':')[0]
-    return layout('合账识别版 · 请扫新码', f"""
+    return layout('合账识别版 0.5.0', f"""
 <div id="status" aria-live="polite">正在检查传输服务…</div>
 <div id="scan" hidden>
 {code}
@@ -191,7 +207,9 @@ class DownloadServer(ThreadingHTTPServer):
         self.opened = self.sent = False
         if dashboard is not None and ip != '127.0.0.1':
             raise ValueError('控制页仅允许电脑本机访问。')
-        self.page = phone_page(self.download) if dashboard is None else desktop_page(dashboard.url, payload).encode('utf-8')
+        self.ocr_payload = offline_pack() if dashboard is None else None
+        self.ocr_download = self.path + 'hezhang-ocr-v1.zip' if self.ocr_payload else None
+        self.page = phone_page(self.download, self.ocr_download) if dashboard is None else desktop_page(dashboard.url, payload).encode('utf-8')
         self.payload = payload
         super().__init__((ip, 0), Handler)
         self.authority = f'{ip}:{self.server_port}'
@@ -234,14 +252,18 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         server = self.server
         desktop = server.dashboard is not None
-        accepted = (server.path,server.path+'status') if desktop else (server.path,server.download)
+        accepted = (server.path,server.path+'status') if desktop else (server.path,server.download,server.ocr_download)
         if (self.headers.get('Host') != server.authority or time.monotonic() >= server.deadline
                 or self.requestline.split()[1] != self.path
                 or self.path not in accepted):
             return self.send_error(404)
         downloading = self.path == server.download
+        offline = self.path == server.ocr_download
         data = server.payload if downloading else server.page
         kind = 'application/octet-stream' if downloading else 'text/html; charset=utf-8'
+        if offline:
+            data = server.ocr_payload
+            kind = 'application/zip'
         if desktop and self.path != server.path:
             peer=server.dashboard
             data=json.dumps({'left':max(0,int(peer.deadline-time.monotonic())),
@@ -252,6 +274,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Type', kind)
         if downloading:
             self.send_header('Content-Disposition', 'attachment; filename="Hezhang-WeChat.scriptable"; filename*=UTF-8' + "''" + quote(PACKAGE.name))
+        elif offline:
+            self.send_header('Content-Disposition', 'attachment; filename="hezhang-ocr-v1.zip"')
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('X-Frame-Options', 'DENY')
         self.send_header('Referrer-Policy', 'no-referrer')
@@ -265,6 +289,8 @@ class Handler(BaseHTTPRequestHandler):
                 if downloading:
                     server.sent=True
                     print('已向请求设备发出安装文件。',flush=True)
+                elif offline:
+                    print('已向请求设备发出离线识别包。',flush=True)
                 else:
                     server.opened=True
                     print('已收到下载页请求。',flush=True)

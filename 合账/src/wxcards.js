@@ -55,7 +55,7 @@
     const method = payment[1].replace(/\s/g, '')
     if (method.replace(/\D/g, '').length > 4) return null
     const funding = Ledger.fundingOf(method)
-    if (!['储蓄卡', '信用卡', '银行卡', '零钱', '零钱通', '亲属卡', '亲情卡'].includes(funding)) return null
+    if (!Ledger.cardType(funding) && !['零钱', '零钱通', '亲属卡', '亲情卡'].includes(funding)) return null
     const cents = amount(payment[2])
     if (!cents) return null
     return { source: '微信', merchant, cents, date: when.date, kind: 'expense', order: '', funding, needsDate: when.needsDate }

@@ -29,18 +29,70 @@
   const key = v => text(v).normalize('NFKC').replace(/[\s"']/g, '').replace(/\((?:人民币|人民币元|元|CNY)\)$/i, '')
   const field = v => /^(?:\/|--?|\(空\)|无)$/.test(text(v)) ? '' : text(v)
 
-  // 只保留付款工具类型。银行名、卡号和尾号不进入账目，也不参与判重。
+  // 仅用固定名称生成付款方式。永不把 OCR、卡号、尾号、持卡人或任意银行名称拼进账本。
+  // 第一项为展示名，其余是可在付款字段中识别的常见别名。
+  const bankNames = [
+    ['农业银行', '中国农业银行', '农行', '中国农行', 'ABC'],
+    ['工商银行', '中国工商银行', '工行', '中国工行', 'ICBC'],
+    ['建设银行', '中国建设银行', '建行', '中国建行', 'CCB'],
+    ['中国银行', '中行', 'BOC'],
+    ['交通银行', '交行', 'BOCOM'],
+    ['邮储银行', '中国邮政储蓄银行', '邮政储蓄银行', '中国邮储银行', '邮政储蓄', '邮储', 'PSBC'],
+    ['招商银行', '招行', 'CMB'],
+    ['中信银行', '中信', 'CITIC'],
+    ['光大银行', '中国光大银行', '光大'],
+    ['华夏银行', '华夏'],
+    ['民生银行', '中国民生银行', '民生'],
+    ['广发银行', '广东发展银行', '广发'],
+    ['平安银行', '平安'],
+    ['兴业银行', '兴业'],
+    ['浦发银行', '上海浦东发展银行', '浦东发展银行', '浦发'],
+    ['浙商银行', '浙商'],
+    ['渤海银行'],
+    ['恒丰银行'],
+    ['北京银行'], ['上海银行'], ['江苏银行'], ['南京银行'], ['宁波银行'], ['杭州银行'],
+    ['广州银行'], ['长沙银行'], ['重庆银行'], ['成都银行'], ['徽商银行'], ['中原银行'],
+    ['网商银行', '浙江网商银行'], ['微众银行', '深圳前海微众银行']
+  ]
+  const aliasesByBank = new Map()
+  const namedCards = new Map()
+  for (const names of bankNames) {
+    const bank = names[0]
+    for (const name of names) aliasesByBank.set(name, bank)
+    for (const type of ['', '储蓄卡', '信用卡']) namedCards.set(bank + type, bank)
+  }
   const fundings = Object.freeze([
-    '零钱', '零钱通', '余额', '余额宝', '花呗', '储蓄卡', '信用卡', '银行卡', '亲属卡', '亲情卡', '组合支付'
+    '零钱', '零钱通', '余额', '余额宝', '花呗', '储蓄卡', '信用卡', '银行卡', '亲属卡', '亲情卡', '组合支付',
+    ...namedCards.keys()
   ])
+  const bankOf = funding => namedCards.get(funding) || ''
+  function cardType(funding) {
+    if (['储蓄卡', '信用卡', '银行卡'].includes(funding)) return funding
+    const bank = bankOf(funding)
+    return bank ? funding.slice(bank.length) || '银行卡' : ''
+  }
+  // 旧数据可增加缺少的行名或卡类。任何冲突都保留原选择。
+  function fundingUpgrade(previous, incoming) {
+    if (!fundings.includes(incoming) || previous === incoming) return ''
+    if (!previous) return incoming
+    const a = cardType(previous), b = cardType(incoming)
+    const old = bankOf(previous), bank = bankOf(incoming)
+    if (!a || !b || (old && bank && old !== bank) || (a !== b && a !== '银行卡' && b !== '银行卡')) return ''
+    const name = old || bank, type = a === '银行卡' ? b : a
+    const result = name && type === '银行卡' ? name : name + type
+    return result !== previous ? result : ''
+  }
   const fundingColumns = [
-    '支付方式', '付款方式', '收/付款方式', '收付款方式', '扣款方式', '付款账户', '支付账户', '扣款账户'
+    '支付方式', '付款方式', '收/付款方式', '收付款方式', '扣款方式', '付款账户', '支付账户', '扣款账户',
+    '付款银行', '扣款银行'
   ]
   const fundingLabel = new RegExp('^(?:' + fundingColumns.join('|') + '):?')
+  const issuer = name => aliasesByBank.get(name.replace(/股份有限公司$/, '').toUpperCase()) || ''
+  const unknownBank = /^(?:[\u3400-\u9fffA-Za-z]{1,24}银行|农信社|农村信用社|农商行)$/
 
   function singleFunding(value) {
     const s = value.replace(/^(?:微信支付|支付宝|微信钱包|微信)[-:·]?/, '')
-      .replace(/(?:支付|付款)$/, '')
+      .replace(/^使用(?=.+(?:支付|付款)$)/, '').replace(/(?:快捷)?(?:支付|付款)$/, '')
     if (/^零钱通(?:\([^()]{1,25}\))?$/.test(s)) return '零钱通'
     if (/^零钱$/.test(s)) return '零钱'
     if (/^余额宝(?:\([^()]{1,25}\))?$/.test(s)) return '余额宝'
@@ -50,22 +102,24 @@
     if (/^亲情卡(?:\([^()]{1,25}\))?$/.test(s)) return '亲情卡'
 
     // 只在明确的银行或卡类型周围允许出现卡片标识，号码本身不代表付款方式。
-    const card = s.replace(/\(?(?:尾号(?:为)?|卡号)?[:\-]?[\d*xX•·]{4,25}\)?/g, '')
-      .replace(/[-·]/g, '')
-    const match = card.match(/^(?:(?:[\u3400-\u9fffA-Za-z]{1,24}银行|工行|农行|建行|中行|交行|招行|邮储|农信社|农村信用社|农商行))?(?:银联|VISA|MasterCard)?(储蓄卡|借记卡|信用卡|贷记卡|银行卡)$/i)
-    if (match) {
-      if (/储蓄|借记/.test(match[1])) return '储蓄卡'
-      if (/信用|贷记/.test(match[1])) return '信用卡'
-      return '银行卡'
-    }
-    if (card !== s && /^(?:[\u3400-\u9fffA-Za-z]{1,24}银行|工行|农行|建行|中行|交行|招行|邮储|农信社|农村信用社|农商行)$/.test(card)) return '银行卡'
-    return ''
+    const card = s.replace(/(?:尾号(?:为)?|卡号)?[:\-]?[\d*xX•·]{4,25}/g, '')
+      .replace(/[-·]|\(\)/g, '').replace(/\((储蓄卡|借记卡|信用卡|贷记卡)\)$/, '$1')
+      .replace(/^银行卡\(([^()]+)\)$/, '$1')
+    const known = issuer(card) || (card.endsWith('卡') && issuer(card.slice(0, -1)))
+    if (known) return known
+    const match = card.match(/^(.*?)(?:银联|VISA|MasterCard)?(储蓄卡|借记卡|信用卡|贷记卡|银行卡)$/i)
+    if (!match) return card !== s && unknownBank.test(card) ? '银行卡' : ''
+    const bank = issuer(match[1])
+    if (match[1] && !bank && !unknownBank.test(match[1])) return ''
+    if (/储蓄|借记/.test(match[2])) return bank + '储蓄卡'
+    if (/信用|贷记/.test(match[2])) return bank + '信用卡'
+    return bank || '银行卡'
   }
 
   function fundingOf(value) {
     if (typeof value !== 'string' || value.length > 200) return ''
     const s = key(value).replace(/[\u200c-\u200f]/g, '').replace(/^💳|[>›»]+$/g, '')
-    if (!s || /商品|商户|订单|备注|验证码|手机号|还款|提现|账户充值|收款方/.test(s)) return ''
+    if (!s || /商品|商户|订单|备注|验证码|手机号|还款|提现|账户充值|收款方|收单|收款银行|服务机构|清算机构/.test(s)) return ''
     if (/^组合(?:支付|付款)(?:\(.+\))?$/.test(s)) return '组合支付'
     const parts = s.split(/[+&、]/)
     if (parts.length === 1) return singleFunding(s)
@@ -80,7 +134,11 @@
       const label = lines[i].match(fundingLabel)
       if (!label) continue
       if (/^(?:商品(?:说明|名称|描述)?|商[家户](?:名称|全称|简称)?|交易对方|收款方|付款方|备注|交易说明):?$/.test(lines[i - 1] || '')) continue
-      const method = fundingOf(lines[i].slice(label[0].length) || lines[i + 1])
+      const at = lines[i].length === label[0].length ? i + 1 : i
+      const raw = at === i ? lines[i].slice(label[0].length) : lines[at]
+      const suffix = lines[at + 1] || ''
+      const method = (/^(?:银联|VISA|MasterCard)?(?:储蓄卡|借记卡|信用卡|贷记卡)(?:\(|尾号|\d|$)/i.test(suffix) &&
+        raw && fundingOf(raw + suffix)) || fundingOf(raw)
       if (!method || (found && found !== method)) return ''
       found = method
     }
@@ -239,11 +297,17 @@
     const index = new Map(previous.map(row => [row.id, row]))
     let added = 0, duplicates = 0
     for (const row of incoming) {
-      if (index.has(row.id)) duplicates++
+      if (index.has(row.id)) {
+        duplicates++
+        const prev = index.get(row.id)
+        const funding = prev.source === row.source && prev.cents === row.cents && prev.kind === row.kind &&
+          fundingUpgrade(prev.funding, row.funding)
+        if (funding) index.set(row.id, { ...prev, funding })
+      }
       else { index.set(row.id, row); added++ }
     }
     return { records: [...index.values()], added, duplicates }
   }
 
-  globalThis.Ledger = Object.freeze({ parse, merge, classify, categories, fundingOf, fundingFromText, fundings })
+  globalThis.Ledger = Object.freeze({ parse, merge, classify, categories, fundingOf, fundingFromText, fundings, bankOf, cardType, fundingUpgrade })
 })()

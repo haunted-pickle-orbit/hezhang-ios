@@ -1,14 +1,16 @@
-// 本地统计、快捷指令草稿与定时导入
+// 本地统计、快捷指令草稿与手动账单导入
 const unknown='未标明'
-let lastSchedule=null
 function fundingField(id,value='',filter=false){
-  const choices=filter?[['','全部方式'],...same([...Ledger.fundings,unknown])]:[['',unknown],...same(Ledger.fundings)]
+  const used=book.rows.map(r=>r.funding||unknown)
+  const preferred=['农业银行储蓄卡','工商银行储蓄卡','农业银行信用卡','工商银行信用卡','零钱','余额','零钱通','余额宝','花呗','银行卡','信用卡','储蓄卡','农业银行','工商银行']
+  const items=filter?[...new Set(used)]:[...new Set([...preferred,...used.filter(x=>x!==unknown),...Ledger.fundings.filter(x=>!Ledger.bankOf(x)),value].filter(Boolean))]
+  const choices=[['',filter?'全部方式':unknown],...same(items)]
   return '<label>付款方式<select id="'+id+'">'+opts(choices,value||'')+'</select></label>'
 }
 function fundingView(rows){
   const total=sum(rows,'expense')
   if(!total)return ''
-  const colors=['#4570ff','#34ce9b','#a896fe','#f09a49','#9775db','#ef8081','#317b87','#8b8eaf','#6a7dce','#974ca6','#42825f']
+  const colors=['var(--signal)','#62b59e','#7e9bb1','#a69fae','#c8ab89','#9fbaa2','#abbbbb']
   const groups=new Map()
   for(const r of rows)if(r.kind==='expense'){
     const key=r.funding||unknown
@@ -21,31 +23,6 @@ function fundingView(rows){
     list.map(r=>btn('fund','<i class="dot" style="background:'+r.color+'"></i><span class="grow">'+e(r.key)+' <small>'+r.n+' 笔</small></span><b>'+cash(r.amount)+'</b>'+icon('ChevronRight'),'menuitem funding',r.key)).join('')+
     (groups.has(unknown)?'<p class="subhint">账单没写明的付款方式可点进明细补充。</p>':'')+'</section>'
 }
-function scheduleSummary(){
-  if(!book.scheduleEnabled)return '设置快捷指令，按时检查已导出的文件'
-  if(!lastSchedule)return '已允许导入，等待快捷指令运行'
-  return '上次运行 '+lastWhen()+' · 查看结果'
-}
-function lastWhen(){
-  const d=new Date(lastSchedule.when)
-  return [d.getMonth()+1,d.getDate()].join('/')+' '+two(d.getHours())+':'+two(d.getMinutes())
-}
-function scheduleBox(){
-  if(!window.onPhone||demo)return
-  sheet('定时导入', '<p class="bodycopy">把微信和支付宝已导出、解压的表格放进专用文件夹。快捷指令按时读取新表格，遇到疑似重复或异常时留给你处理。</p>'+
-    (lastSchedule?'<div class="banner"><b>上次运行 · '+e(lastWhen())+'</b><br>'+e(lastSchedule.message)+'</div>':'')+
-    '<ol class="steps"><li><b>授权专用文件夹</b><span>在「快捷指令」中用 Scriptable 的 Create File Bookmark 动作选本机专用文件夹，命名为「合账定时导入」。运行一次即可。</span></li>'+
-    '<li><b>先试跑，不写入</b><span>另建快捷指令，添加「运行脚本」，选「合账识别版」，Text Input 填「预检账单」。关闭运行时打开 App，后接「显示结果」。没有新文件时会用内置样例自检。</span></li>'+
-    '<li><b>设置每天运行</b><span>打开下方开关并保存。把参数改成「定时导入」，改用「显示通知」接收结果。创建「特定时间」自动化，选每天、立即运行这条指令。</span></li></ol>'+
-    '<label class="switchline"><span><b>允许定时导入</b><small>只控制合账写入，需另设系统自动化</small></span><input type="checkbox" role="switch" id="allowSync" '+(book.scheduleEnabled?'checked':'')+'></label>'+
-    '<p class="bodycopy">试用功能。每轮至多 8 份、共 4 MB。锁屏或权限限制可能中断。如果不能授权文件夹，请改用「打开时自动导入」。</p>'+
-    btn('saveschedule','保存设置','primary full'))
-}
-function saveSchedule(){
-  if(!window.onPhone||demo)return
-  const enabled=by('allowSync').checked
-  return save({...book,scheduleEnabled:enabled},enabled?'已允许，请在快捷指令中设置运行时间':'已关闭定时导入')
-}
 async function parsePhoneFile(f){
   const bytes=Uint8Array.from(atob(f.body),c=>c.charCodeAt(0))
   const {rows,sourceHint}=await BillFiles.read(new File([bytes],f.name))
@@ -56,32 +33,12 @@ window.parseForPhone=async files=>{
   for(const f of files)result.push(await parsePhoneFile(f))
   return result
 }
-window.runSchedule=async (saved,files,preview)=>{
-  const seed=saved?validate(saved):fresh()
-  if(!preview&&!seed.scheduleEnabled)throw Error('请先在合账中允许定时导入。')
-  if(preview&&!files.length){
-    const source='交易时间,交易对方,收/支,金额,支付方式,当前状态,交易单号\n2026-12-20 09:12:00,样例食堂,支出,9.50,零钱,支付成功,TEST1001\n2026-12-20 15:32:00,样例书店,支出,16.00,储蓄卡,支付成功,TEST1002'
-    const {rows,sourceHint}=await BillFiles.read(new File([source],'微信自检.csv'))
-    const parsed=Ledger.parse(rows,sourceHint)
-    const result=Reconcile.scheduled(fresh(),[{key:'test',parsed}],'trial',today())
-    if(result.report.added!==2||totals(result.book.rows).net!==2550)throw Error('自检未通过')
-    return {selfTest:true}
-  }
-  const parts=[]
-  for(const f of files){
-    try{
-      parts.push({key:f.key,parsed:await parsePhoneFile(f)})
-    }catch{parts.push({key:f.key})}
-  }
-  const result=Reconcile.scheduled(seed,parts,uid(),today())
-  return preview||!result.report.processed?{report:result.report}:result
-}
 function inboxBox(){
   if(demo||!pending.length)return
   const plan=Inbox.plan(book,pending)
   const lines=new Map(plan.map(r=>[r.draft,r]))
   const ready=plan.filter(r=>r.state==='ready'),exact=plan.filter(r=>r.state==='exact')
-  let html=ready.length?'<p class="bodycopy">已选中信息完整的当日支出。请核对后一起记账，点商户可以单独修改。</p>':''
+  let html=(pending.length>1?btn('allpending','一起核对所有草稿','secondary full'):'')+(ready.length?'<p class="bodycopy">已选中信息完整的当日支出。请核对后一起记账，点商户可以单独修改。</p>'+btn('draftAll','取消全选','link'):'')
   const make=(d,i)=>{
     const info=lines.get(d)
     const t=d.type==='list'?'list':info.state
@@ -104,6 +61,8 @@ function inboxBox(){
   if(!ready.length&&!exact.length)return
   const update=()=>{
     const docs=chosenDrafts()
+    const all=panel.querySelector('[data-act="draftAll"]')
+    if(all)all.textContent=docs.length===ready.length?'取消全选':'全选'
     const n=by('clearDrafts')?.checked?exact.length:0
     by('draftsum').textContent=docs.length?'已选 '+docs.length+' 笔　合计 '+cash(docs.reduce((a,d)=>a+d.cents,0))+(n?'　忽略 '+n+' 笔':''):(n?'忽略 '+n+' 笔已有订单':'请先选择要处理的草稿')
     const b=panel.querySelector('[data-act="commitInbox"]')
@@ -112,6 +71,12 @@ function inboxBox(){
   }
   panel.querySelectorAll('.pickdraft,#clearDrafts').forEach(c=>c.onchange=update)
   update()
+}
+function selectDrafts(){
+  const boxes=[...panel.querySelectorAll('.pickdraft')]
+  const on=!boxes.every(n=>n.checked)
+  boxes.forEach(c=>c.checked=on)
+  boxes[0]?.onchange()
 }
 function chosenDrafts(){
   return [...panel.querySelectorAll('.pickdraft:checked')].map(c=>pending[+c.value])

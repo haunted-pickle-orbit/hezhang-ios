@@ -20,7 +20,6 @@ function phone() {
     createDirectory: p => dirs.add(p),
     isDirectory: p => dirs.has(p),
     listContents: p => [...files.keys()].filter(f => path.posix.dirname(f) === p).map(f => path.posix.basename(f)),
-    bookmarkExists: () => false,
     readString(p) {
       assert.ok(files.has(p), '读取不存在的文件 ' + p)
       return files.get(p)
@@ -229,10 +228,37 @@ test('旧版未知平台允许补选支付宝，保留收入方向',async()=>{
   assert.equal(row.kind,'income')
   assert.equal(row.source,'支付宝')
 })
-test('旧版普通列表先在本机核对，再自动打开完整界面',async()=>{
+// 图形页关闭后，用备用菜单继续处理列表和多份草稿。
+function selectPending(decide){
+  let opened=false
+  return a=>{
+    if(!a.title.startsWith('合账 · '))return decide(a)
+    if(opened)return -1
+    opened=true
+    const choice=a.actions.findIndex(action=>action.includes('待核对'))
+    assert.notEqual(choice,-1,'备用菜单应保留待核对入口')
+    return choice
+  }
+}
+test('多份单笔草稿和单行列表均直接打开完整界面，取消不写入',async()=>{
+  for(const list of [false,true]){
+    const app=phone(),trace=[]
+    app.files.set(draftFile,JSON.stringify(list?{uid:'draft-old',type:'list',source:'微信',rows:[legacy]}:legacy))
+    if(!list)app.files.set(draftFile.replace('old','extra'),JSON.stringify({...legacy,uid:'draft-extra',cents:900}))
+    const screens=await app.run(null,selectPending(()=>-1),{trace})
+    assert.deepEqual(trace.slice(0,2),['load','present'])
+    assert.match(screens[0].title,/^合账 · /)
+    assert.match(screens[1].title,/待核对/)
+    assert.deepEqual(app.writes,[])
+    assert.equal(app.files.size,list?1:2)
+  }
+})
+test('旧版普通列表先打开完整界面，关闭后可从备用菜单核对',async()=>{
   const app=phone()
   app.files.set(draftFile,JSON.stringify({uid:'draft-old',type:'list',source:'微信',rows:[legacy,{...legacy,cents:800}]}))
-  await app.run(null,a=>a.title.startsWith('合账')?-1:0)
+  const trace=[]
+  await app.run(null,selectPending(()=>0),{trace})
+  assert.deepEqual(trace.slice(0,2),['load','present'])
   assert.deepEqual(JSON.parse(app.files.get(filename)).rows.map(r=>r.cents),[400,800])
 })
 test('合并多张卡片与详情时防止重复记账，取消核对保留整份草稿',async()=>{
@@ -245,14 +271,20 @@ test('合并多张卡片与详情时防止重复记账，取消核对保留整�
   assert.match(output,/尚未入账/)
   assert.match((await app.run(text))[0],/没有重复添加/)
   const day='2026-03-08'
-  const interrupted=await app.run(null,(a,ss)=>{if(ss.length===1){a.fields[2]=day;return 0}return -1})
-  assert.match(interrupted[1].title,/待核对/)
+  let first=true
+  const interrupted=await app.run(null,selectPending(a=>{
+    if(!first)return -1
+    first=false
+    a.fields[2]=day
+    return 0
+  }))
+  assert.match(interrupted[0].title,/^合账 · /)
+  assert.match(interrupted[2].title,/待核对/)
   assert.equal(JSON.parse(app.files.get(filename)).rows.length,1)
-  const reviewed=await app.run(null,a=>{
-    if(a.title.startsWith('合账'))return -1
+  const reviewed=await app.run(null,selectPending(a=>{
     if(a.fields.length)a.fields[2]=day
     return 0
-  })
+  }))
   assert.ok(reviewed.some(a=>a.title.includes('可能已记过')))
   const b=JSON.parse(app.files.get(filename))
   assert.deepEqual(b.rows.map(r=>r.cents),[400,800])
