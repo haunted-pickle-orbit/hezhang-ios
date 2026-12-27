@@ -4,6 +4,7 @@ const fresh = () => ({v:1, rows:[], history:[]})
 const valid = x => typeof x==='string'
 function validate(a){
   if (!a || a.v!==1 || !Array.isArray(a.rows) || !Array.isArray(a.history) ||
+    (a.balanceHints!==undefined&&(!Array.isArray(a.balanceHints)||!a.balanceHints.every(Accounts.validHint))) ||
     (a.balances!==undefined&&!Accounts.validSet(a.balances)) ||
     (a.smartCapture!==undefined && typeof a.smartCapture!=='boolean') ||
     (a.quickLimit!==undefined && (!Number.isSafeInteger(a.quickLimit)||a.quickLimit<0||a.quickLimit>1000000)) ||

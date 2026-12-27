@@ -52,24 +52,19 @@ async function nativeHome(){
     const n=await ask(r.merchant,text,['返回','删除这笔'])
     if(n===1&&await ask('确认删除这笔记录？',r.merchant+'  '+money(r.cents)+'\n仅从本机账本删除。',['确认删除'])===0){
       const b=book()
-      save({...b,rows:b.rows.filter(t=>t.id!==r.id)})
+      save({...Accounts.detach(b,new Set([r.id])),rows:b.rows.filter(t=>t.id!==r.id)})
       note='已从账本删除'
     }
   }
   async function quick(){
     const b=book(),a=new Alert()
     a.title='操作按钮记账'
-    a.message='在快捷指令里依次添加「截屏」「从图像中提取文本」「运行脚本」。选合账识别版，参数传入提取的文字。将这条指令绑定到操作按钮。\n\n付款成功页长按一次。只有识别明确且未超限的普通支出会直接保存，其他记录待核对。'
-    a.addTextField('单笔上限（元）',b.quickLimit?(b.quickLimit/100).toFixed(2):'')
-    a.addAction('按上限开启直接入账')
-    a.addAction('每笔都要核对')
-    a.addCancelAction('返回')
-    const i=await a.presentAlert()
-    if(i<0)return
-    const cap=i===0?cents(a.textFieldValue(0)):0
-    if(i===0&&(!cap||cap>1000000))throw Error('单笔上限可填 0.01 到 10000 元。')
-    save({...b,quickLimit:cap})
-    note=cap?'已设置单笔上限 '+money(cap):'已切换为逐笔核对'
+    a.message='在收付款或余额页长按操作按钮。智能入账会跳过重复记录，只请你核对不确定的部分。'
+    a.addAction(b.smartCapture===false?'开启智能入账':'改为逐笔核对')
+    a.addCancelAction('取消')
+    if(await a.presentAlert()!==0)return
+    save({...b,smartCapture:b.smartCapture===false})
+    note=b.smartCapture===false?'已开启智能入账':'已切换为逐笔核对'
   }
   function refresh(){
     const data=readBook()
@@ -304,7 +299,7 @@ async function nativeHome(){
     if(ds.length)item('待核对 · '+ds.length+' 份',review)
     item('记一笔',add)
     if(rows.length)item('查看明细 · '+rows.length+' 笔',()=>records(rows))
-    item('操作按钮记账 · '+(b.quickLimit?'上限 '+money(b.quickLimit):'每笔核对'),quick)
+    item('操作按钮记账 · '+(b.smartCapture===false?'逐笔核对':'智能入账'),quick)
     item('导入账单',async()=>{
       let selected
       try{selected=await DocumentPicker.open(['public.data'])}catch{return}
@@ -319,7 +314,8 @@ async function nativeHome(){
       await choose('当前估算合计 '+money(report.sum),report.list.map(r=>Accounts.label(r.funding)+'  '+money(r.value)).join('\n'),[],'完成')
     })
     item('导出本机备份',()=>DocumentPicker.exportString(JSON.stringify(b),'合账备份-'+now().slice(0,10)+'.json'))
-    const message=['净支出 '+money(sums.net)+'    收入 '+money(sums.income)+'    '+rows.length+' 笔',
+    const message=[b.balances?.length?'总收入 · 当前余额估算 '+money(Accounts.report(b).sum):'',
+      '净支出 '+money(sums.net)+'    月收入 '+money(sums.income)+'    '+rows.length+' 笔',
       note,ds.length?'草稿未计入收支，点「待核对」处理。':''].filter(Boolean).join('\n')
     const n=await choose('合账 · '+month.replace('-',' 年 ')+' 月',message,entries.map(x=>x.label),'关闭')
     if(!entries[n])return

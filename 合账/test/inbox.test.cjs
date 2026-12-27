@@ -12,7 +12,7 @@ const states = (list, b) => plan(list, b).map(x => x.state)
 
 test('实际关闭直接入账产生的草稿可预选，沿用商户分类，订单号和无号 ID 稳定', () => {
   const b = BookSchema.customize(book, '云杉咖啡', '学习')
-  const { draft: live } = Capture.decide(b, '微信支付\n支付成功\n收款方：云杉咖啡\n￥13.50\n完成', now)
+  const { draft: live } = Capture.decide({...b,smartCapture:false}, '微信支付\n支付成功\n收款方：云杉咖啡\n￥13.50\n完成', now)
   const lines = plan([live, other], b)
   assert.deepEqual(lines.map(t => t.state), ['ready', 'ready'])
   assert.deepEqual(plan([live, other], b), lines)
@@ -31,7 +31,7 @@ test('列表和已确认记录不参与，旧版或字段不全都留下逐笔�
     { merchant: '甲同学转账' }, { reason: '金额超过直接入账上限。' }, { order: '???' }]
   for (const p of invalid) assert.deepEqual(states([{ ...draft, ...p }]), ['check'], JSON.stringify(p))
   assert.deepEqual(states([draft, { ...other, type: 'list' }], saved), [])
-  assert.deepEqual(states([draft, other], { ...book, quickLimit: 1000 }), ['check', 'check'])
+  assert.deepEqual(states([draft, other], { ...book, quickLimit: 1000 }), ['ready', 'ready'])
   assert.deepEqual(states([draft, draft]), ['check', 'check'])
   assert.deepEqual(states([draft, { ...draft, type: 'list' }]), ['check'])
 })

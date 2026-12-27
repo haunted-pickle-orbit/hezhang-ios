@@ -45,7 +45,7 @@
     const merchant = last.slice(0, match.index).trim() || lines.pop() || ''
     if (!time || merchant.length < 2 || merchant.length > 64 || !/[\u3400-\u9fffA-Za-z]/.test(merchant) ||
         /[:<>¥$€£@+]|[\d.]\.\d|\d{4,}|付款|支付|交易|收款|转账|账单|详情|通知|订单|尾号|银行卡|储蓄卡|信用卡|余额|消息|优惠|奖励|去看看|成功|失败|验证码|未记账|取消|完成|^(?:上周|本周|昨日|明天|上月|星期)$/.test(merchant) ||
-        Ledger.fundingOf(merchant)) return null
+        Ledger.fundingOf(merchant) || Ledger.giftTransaction(merchant)) return null
     return { merchant, ...time }
   }
 
@@ -67,7 +67,7 @@
   function parse(text, now = new Date()) {
     if (typeof text !== 'string' || !text.trim()) return null
     if (text.length > 40000) throw Error(invalid)
-    let s = text.normalize('NFKC').replace(/[\u200b-\u200f\ufeff]/g, '').replace(/\r\n?/g, '\n')
+    let s = Ledger.cleanPromos(text).normalize('NFKC').replace(/[\u200b-\u200f\ufeff]/g, '').replace(/\r\n?/g, '\n')
       .replace(/([\u3400-\u9fff])[ \t]+(?=[\u3400-\u9fff])/g, '$1')
       .replace(/(\d)[ \t]*[:∶][ \t]*(?=\d\d)/g, '$1:')
       .replace(/(\d)[ \t]+([年月日])/g, '$1$2')
@@ -86,8 +86,7 @@
       throw Error('发现敏感信息，请只截取付款卡片。')
     const content = compact
       .replace(/^(?:支付宝)?(?:\d{1,2}:\d\de!{1,2}\d{1,3})?未记账。检测到单笔详情,请切换到多笔账单列表。取消完成/, '')
-      .replace(/本次奖励:?领本周到店支付红包去看看/g, '')
-    if (/失败|撤销|取消|关闭|未完成|未支付|未付款|未成功|待支付|待付款|支付中|处理中|异常|退[款回还]|已退|转[账帐]|红包|还款|充值|提现|收款成功|已到账|入账|外币|美元|港币|日元|[$€£₩]/.test(content))
+    if (Ledger.giftTransaction(s) || /失败|撤销|取消|关闭|未完成|未支付|未付款|未成功|待支付|待付款|支付中|处理中|异常|退[款回还]|已退|转[账帐]|还款|充值|提现|收款成功|已到账|入账|外币|美元|港币|日元|[$€£₩]/.test(content))
       throw Error('含未完成或非消费记录，请单独截取付款成功的卡片。')
     const pieces = s.split('付款成功')
     const rows = []

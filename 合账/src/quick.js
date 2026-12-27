@@ -5,7 +5,7 @@
   const pad = n => String(n).padStart(2, '0')
   const ymd = (year, month, day) => [year, pad(month), pad(day)].join('-')
   const compact = s => s.normalize('NFKC').replace(/[\s\u200b-\u200f\ufeff:]/g, '')
-  const notExpense = /收入|收钱|收款成功|已收款|已到账|入账|到账金额|到账成功|实收|付款人|付款方(?!式)|收款方式|转[账帐入出]|收款码收款|收款通知|退款|退货|退回|退还|冲正|还款|充值|提现|提取现金|红包|理财|赎回|借款|贷款|分期|代付|免密签约|兑换|汇款|缴存/
+  const notExpense = /收入|收钱|收款成功|已收款|已到账|入账|到账金额|到账成功|实收|付款人|付款方(?!式)|收款方式|转[账帐入出]|收款码收款|收款通知|退款|退货|退回|退还|冲正|还款|充值|提现|提取现金|理财|赎回|借款|贷款|分期|代付|免密签约|兑换|汇款|缴存/
   const ambiguous = /验证码|校验码|动态口令|密码|验证身份|安全验证|失败|异常|撤销|关闭交易|交易关闭|取消|未成功|未完成|待支付|待付款|待确认|处理中|支付中|等待|已失效|汇总|合并支付|组合付款|多笔|账单列表|交易列表|支付记录|交易记录|全部账单|收支统计|月账单|共\d+笔|昨日|昨天|前天|上周|上月|明天/
   const foreign = /[$€£₩₽₹฿₫₱₪₺]|美元|美金|美分|美刀|日元|日圆|日币|港元|港币|澳元|澳币|欧元|英镑|新加坡元|新币|台币|台幣|韩元|韩币|泰铢|外币|外汇|汇率|境外|跨境|(?:^|[^A-Z])(?:USD|EUR|JPY|HKD|TWD|SGD|AUD|GBP|CAD|KRW|THB|VND|MOP|IDR|MYR|INR|PHP|NZD|CHF|RUB)(?:[^A-Z]|$)/i
 
@@ -23,6 +23,7 @@
 
   function capture(text, now = new Date()) {
     // 无法形成有效草稿（如验证码、零金额）沿用 Receipt 的报错，避免保存敏感原文。
+    text = globalThis.Ledger?.cleanPromos(text) ?? text
     const draft = globalThis.Receipt.parse(text, now)
     const check = reason => ({ draft, eligible: false, reason })
     const raw = text.normalize('NFKC').replace(/[−–—﹣]/g, '-').replace(/[\u200b-\u200f\ufeff]/g, '')
@@ -31,7 +32,8 @@
       return check('识别到分栏信息，请核对商户和金额。')
     if (!draft.source || !(draft.source === '微信' ? /微信支付|财付通/.test(body) : /支付宝/.test(body)))
       return check('无法明确付款平台。')
-    if (draft.kind !== 'expense' || notExpense.test(body)) return check('仅普通消费支出可以直接保存。')
+    if (draft.kind !== 'expense' || notExpense.test(body) || (globalThis.Ledger?.giftTransaction(raw) ?? /红包/.test(body)))
+      return check('仅普通消费支出可以直接保存。')
     const success = /(?:^|[\s:：])(?:微信支付|微信|支付宝|当前状态|交易状态|支付状态)?[\s:：]*(?:支付成功|付款成功|交易成功)(?=$|[\s:：!！¥\d])/m
     if (ambiguous.test(body) || !success.test(raw) || (body.match(/支付成功|付款成功|交易成功/g) || []).length !== 1)
       return check('没有确认是单笔支付成功。')
@@ -48,6 +50,8 @@
       })
     if (draft.date.slice(0, 10) !== today || dates.some(date => date !== today))
       return check('仅支持当天的消费。')
+    if (dates.length && !/\d{1,2}\s*[月./-]\s*\d{1,2}日?\s+\d{1,2}:\d\d/.test(raw))
+      return check('请核对交易时间。')
     if (!dates.length && (!/支付成功|付款成功/.test(body) ||
         /详情|账单|凭证|记录|订单号|单号|交易号|状态|时间|日期|历史|年\d|月\d|20\d{2}[-./年]/.test(body)))
       return check('没有明确的当天日期，请核对交易时间。')

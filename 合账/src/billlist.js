@@ -14,7 +14,7 @@
   const account = new RegExp('^(' + Ledger.fundingLabels.join('|') + '):?')
   const separator = new RegExp('\\s*[|·•]\\s*|\\s+(?=' +
     Ledger.fundingLabels.join('|') + '|' + otherSide.source.slice(1) + ')')
-  const discount = /^(?:已优惠|已省|已减|优惠|原价|优惠券|红包抵扣|抵扣|立减|折扣|商家优惠|订单金额|商品金额|手续费|服务费|应付金额)(?:金额)?(?:$|[:\s¥+\d-])/
+  const discount = /^(?:已优惠|已省|已减|优惠|原价|优惠券|(?:使用|支付宝|支付)?红包(?:抵扣|优惠|立减|减免)|抵扣|立减|折扣|商家优惠|订单金额|商品金额|手续费|服务费|应付金额)(?:金额)?(?:$|[:\s¥+\d-])/
   const summary = /(?:支出.*收入|收入.*支出|本月支出|本月收入|总支出|总收入|共\s*\d+\s*笔|收支统计|累计|合计|总计|本月结余|剩余预算|账户余额|可用余额|零钱余额|银行卡余额|余额[:\s¥\d]|已优惠|优惠金额|已节省)|^(?:收入|支出|余额|结余|优惠|小计|总额|手续费)(?:$|[\s:¥+\d-])/
   const heading = /^(?:(?:微信支付|微信|支付宝)?(?:账单|支付账单|交易记录|交易明细|账单列表|全部交易|全部账单|我的账单)?|微信支付|支付宝|微信|收支明细|全部|收入|支出|筛选|分类|搜索|统计|本月|上月|本周|(?:20\d{2}年)?\d{1,2}月|(?:账单|交易)筛选|没有更多了|加载中|查看更多|已全部加载)(?:[ >›»∨…]*)$/
   const datePattern = /(?:今天|昨天|前天|(?:20\d{2}\s*[-年/.]\s*)?\d{1,2}\s*[-月/]\s*\d{1,2}\s*日?|20\d\d\.\d{1,2}\.\d{1,2})(?![\d.])(?:\s*(?:星期|周)[一二三四五六日天])?(?:\s*(?:上午|下午|晚上|中午)?\s*\d{1,2}:\d{2}(?::\d{2})?)?/g
@@ -23,7 +23,7 @@
   const two = n => String(n).padStart(2, '0')
   function isDetail(text) {
     if (typeof text !== 'string') return false
-    const normalized = text.normalize('NFKC').replace(/帐单/g, '账单')
+    const normalized = Ledger.cleanPromos(text).normalize('NFKC').replace(/帐单/g, '账单')
     const s = normalized.replace(/[ \t\r]/g, '')
     if (detail.test(s.replace(/\n/g,''))) return true
     if ((normalized.match(datePattern) || []).length >= 2 && (normalized.match(amountPattern) || []).length >= 2) return false
@@ -153,13 +153,15 @@
   function record(parts, source) {
     const { m: merchant, d: date, a: amount } = Object.fromEntries(parts.map(f => [f.type, f.value]))
     const { cents, sign } = amount
-    let kind = sign === '+' || (!sign && /收款|收到转账|转账来自|转账-来自|工资|收钱/.test(merchant))
+    const gift = Ledger.giftTransaction(merchant)
+    let kind = sign === '+' || (!sign && (/收款|收到转账|转账来自|转账-来自|工资|收钱/.test(merchant) ||
+      gift && /收到|^(?:已领|领取)|红包(?:收入|已?到账|[-:]?来自)/.test(merchant)))
       ? 'income' : 'expense'
     if (/退款|原路退回|退货款|退还/.test(merchant)) {
       if (sign === '-') return null
       kind = 'refund'
     } else if (Ledger.internalTransfer(merchant) || /不计收支/.test(merchant) ||
-        (sign !== '-' && (/转[账帐]|转入|转出/.test(merchant) || parts.some(f => f.transfer)))) {
+        (!gift && sign !== '-' && (/转[账帐]|转入|转出/.test(merchant) || parts.some(f => f.transfer)))) {
       kind = 'neutral'
     }
     const funding = Ledger.fundingFor(parts.flatMap(f => f.entries || []), kind)
@@ -254,7 +256,7 @@
 
   function parse(text, now = new Date()) {
     if (typeof text !== 'string' || !text.trim() || text.length > 40000) throw new Error(invalid)
-    const body = text.normalize('NFKC').replace(/[\u200b-\u200f\ufeff]/g, '').replace(/[−–—﹣]/g, '-').replace(/帐/g, '账')
+    const body = Ledger.cleanPromos(text).normalize('NFKC').replace(/[\u200b-\u200f\ufeff]/g, '').replace(/[−–—﹣]/g, '-').replace(/帐/g, '账')
       .replace(spaced,word=>word.replace(/[ \t]/g,'')).replace(/[ \t]+/g, ' ')
       .replace(/[•·●]{2,}(?= *\d{4})/g, '****')
       .replace(/(储蓄卡|借记卡|信用卡|贷记卡|银行卡|尾号)-(\d{4})(?![\d.])/g, '$1($2)')

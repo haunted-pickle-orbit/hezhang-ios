@@ -66,7 +66,7 @@
   }
 
   function parse(text, now = new Date(), meta = null) {
-    const s = normalize(text)
+    const s = Ledger.cleanPromos(normalize(text))
     const base = new Date(now.getFullYear(), now.getMonth(), now.getDate())
     const relative = new Set()
     // 相册中的「今天」相对于截图日期。这里只给出候选日期，交给用户确认。
@@ -123,6 +123,10 @@
       }
       if (meta) {
         const info = evidence(draft, r, input)
+        if(!list||draft.rows.length===1&&!draft.skipped){
+          const after=AfterBalance.parse(s,{...r,...info})
+          if(after)info.afterBalance=after
+        }
         meta.push({ ...info, ...(offset != null ? { relativeDays: offset } : {}) })
       }
       return {
@@ -146,16 +150,17 @@
     const card = !!(draft.cards || draft.aliCards)
     const list = draft.type === 'list'
     const cardOrList = card || list
-    const unsafe = /待付|支付中|待确认|失败|交易关闭|未成功|已取消|退款中|已退款|已退还|已退全款|撤销|转账|转帐|充值|提现|理财|还款|分期|代付|合并支付|组合支付/.test(cardOrList ? (r.merchant || '') + (r.funding || '') : body) ||
+    const unsafe = Ledger.giftTransaction(cardOrList ? r.merchant : input) || /待付|支付中|待确认|失败|交易关闭|未成功|已取消|退款中|已退款|已退还|已退全款|撤销|转账|转帐|充值|提现|理财|还款|分期|代付|合并支付|组合支付/.test(cardOrList ? (r.merchant || '') + (r.funding || '') : body) ||
       /汇率|外币|美元|港币|港元|欧元|日元|境外|跨境|[€$£₩]|USD|HKD|JPY|EUR/i.test(body)
     const signed = /(?:^|[^\d])[-−﹣–—]\s*¥?\s*\d+(?:[,.]\d+)*|支出[:¥\s]*\d/.test(input)
-    const promo = /原价|订单金额|应付|立减|折扣|优惠金额|减免|手续费/.test(body)
-    const paid = /(?:实付|实际支付|实际付款)(?:金额)?[:¥]*\d/.test(body)
+    const promo = /原价|订单金额|应付|立减|折扣|优惠金额|减免|手续费|抵扣/.test(body)
+    const paidFields = [...input.matchAll(/(?:实付|实际支付|实际付款|实际扣款)(?:金额)?[\s:：¥￥]*([\d,]+(?:\.\d{1,2})?)(?![\d.])/g)]
+    const paid = paidFields.length===1&&Math.round(Number(paidFields[0][1].replace(/,/g,''))*100)===r.cents
     const success = /支付成功|付款成功|交易成功|已支付/.test(body)
-    const evidence = card ? !!r.funding : list ? !r.unsigned :
-      success && (!promo || paid && !draft.wxDetail) && (signed || paid || /(?:付款金额|支付金额)[:¥]*\d/.test(body) || /付款成功|支付成功/.test(body) && /[¥元]/.test(body))
+    const evidence = card ? !!r.funding || !!draft.aliCards : list ? !r.unsigned :
+      success && (paid || !promo && !paidFields.length) && (signed || paid || /(?:付款金额|支付金额)[:¥]*\d/.test(body) || /付款成功|支付成功/.test(body) && /[¥元]/.test(body))
     const received = list && r.kind === 'income' && !r.unsigned && !!Accounts.cashKey(r.funding) &&
-      !/转入|转出|融资|借款|贷款|冲正|红包|赎回|提现|收益预估/.test(r.merchant)
+      !/转入|转出|融资|借款|贷款|冲正|赎回|提现|收益预估/.test(r.merchant)
     return { timePrecision, confident: !!(evidence && !unsafe && (r.kind === 'expense' || received)) }
   }
 

@@ -55,7 +55,7 @@ function entry(r,idx){
 }
 function viewRows(period=''){
   return book.rows.filter(r=>(!period||r.date.startsWith(period))&&(!source||r.source===source)&&
-    (screen==='stats'||(!fund||(r.funding||unknown)===fund||Accounts.key(r.funding)===fund)&&(!cat||r.category===cat)&&(!kind||r.kind===kind)&&
+    (screen==='stats'||(!fund||(r.funding||unknown)===fund||Accounts.key(r.funding)===fund)&&(!cat||r.category===cat)&&(!kind||r.kind===kind||kind==='net'&&['expense','refund'].includes(r.kind))&&
     (!query||[r.merchant,r.note,r.category,r.source,r.date,r.funding||unknown,masked?'':(r.cents/100).toFixed(2)].join(' ').toLowerCase().includes(query.toLowerCase()))))
 }
 function home(){
@@ -64,8 +64,9 @@ function home(){
   if(!isStats)rows.sort(byDate)
   const active=!isStats&&(cat||kind||query||fund)
   let html=head(isStats?'统计':'合账')+hero(rows,!!active)
+  if(!demo&&book.balanceHints?.length)html+=balancePrompt()
   if(!demo&&pending.length)html+=inboxCard()
-  if(noData)return html+(isStats||book.balances?.length?walletStrip():'')+welcome()
+  if(noData)return html+(isStats?walletStrip():'')+welcome()
 
   html+='<div class="filters"><h2 class="grow">'+(isStats?'支付平台':'明细')+'</h2>'+['',...sourceList.filter(s=>s!=='银行'||source===s||book.rows.some(r=>r.source===s))].map((s,i)=>btn('src',(s||'全部'),'chip '+(source===s?'on':''),s)).join('')+
     (isStats?'':ibtn('filter','SlidersHorizontal','筛选',active?'active':''))+'</div>'
@@ -76,7 +77,7 @@ function home(){
   }
   if(isStats)html+=walletStrip()
   if(isStats&&rows.length)return html+stats(rows)
-  if(active)html+=btn('clear',e([query,cat,names[kind],fund].filter(Boolean).join(' · '))+' ×','tag break')
+  if(active)html+=btn('clear',e([query,cat,kind==='net'?'净支出':names[kind],fund&&Accounts.label(fund)].filter(Boolean).join(' · '))+' ×','tag break')
   if(!rows.length)return html+emptyMonth()
   const idx=new Map(book.rows.map((r,i)=>[r,i]))
   const daily={}
@@ -113,7 +114,8 @@ function demoBook(){
   rest.forEach((n,i)=>data.push([24-i,n,['南门超市','校园食堂','书店','同学聚餐','电影院','网约车','文具店','体育用品'][i%8],'16:00']))
   const rows=data.map(([d,n,m,t],i)=>{const alipay=i===1||i===4||i>4&&i%2;return {id:String(i),date:'2026-12-'+two(d)+' '+t+':00',cents:Math.round(n*100),merchant:m,kind:i===3?'income':'expense',category:i===3?'收入':classify(m),source:alipay?'支付宝':'微信',funding:alipay?['花呗','余额','工商银行信用卡'][i%3]:['零钱','农业银行储蓄卡','工商银行储蓄卡'][i%3],note:'演示数据',batch:'demo'+Number(!!alipay)}})
   const history=[0,1].map(i=>({id:'demo'+i,source:i?'支付宝':'微信支付',n:rows.filter(r=>r.batch==='demo'+i).length,date:'2026-12-'+(26-i)}))
-  return {v:1,rows,history}
+  const balances=Accounts.common.map((funding,i)=>({funding,cents:[29140,48600,189030,81000][i],date:'2026-12-27 00:00:00',timePrecision:'second'}))
+  return {v:1,rows,history,balances}
 }
 
 // 用整数年月运算，避免 31 日加一个月时跳过二月。
@@ -202,7 +204,7 @@ function detail(i){
 }
 function filterBox(search){
   sheet((search?'搜索':'筛选')+(month===nowMonth()?'本月':label(month))+'明细','<label>商户、备注、日期或金额<input id="needle" maxlength="80" type="search" placeholder="例如 食堂" value="'+e(query)+'"></label>'+
-  '<label>收支类型<select id="types">'+opts([['','全部类型'],...Object.entries(names)],kind)+'</select></label>'+
+  '<label>收支类型<select id="types">'+opts([['','全部类型'],['net','净支出（含退款）'],...Object.entries(names)],kind)+'</select></label>'+
   '<label>分类<select id="cats">'+opts([['','全部分类'],...same(categories)],cat)+'</select></label>'+
   '<div class="actions">'+btn('clear','重置','secondary')+btn('apply','查看结果','primary')+'</div>')
   by('cats').parentElement.insertAdjacentHTML('afterend',fundingField('filterfund',fund,true))
@@ -341,6 +343,9 @@ async function act(a,v){
       return
     }
     case 'accounts':return openAccounts()
+    case 'balanceHint':return chooseBalanceHint()
+    case 'assignBalance':return assignBalanceHint(v)
+    case 'balancePicker':return chooseBalancePhoto(v||by('balanceName')?.value||'')
     case 'editBalance':return editBalance(v)
     case 'stampNow':by('balanceDate').value=Accounts.stamp(new Date()).replace(' ','T');return
     case 'setBalance':return setBalance(v)
@@ -358,6 +363,8 @@ async function act(a,v){
     case 'next':limit+=100;return render()
     case 'search':case 'filter':return filterBox(a==='search')
     case 'apply':query=by('needle').value.trim();cat=by('cats').value;fund=by('filterfund').value;kind=by('types').value;limit=70;return go('list')
+    case 'accountDetail':return editBalance(v)
+    case 'accountNet':reset();fund=v;kind='net';return go('list')
     case 'incomeFund':case 'fund':fund=v;cat=query='';kind=a==='incomeFund'?'income':'expense';limit=70;return go('list')
     case 'rank':fund='';cat=v;query='';kind='expense';limit=70;return go('list')
     case 'clear':reset();return go(screen==='stats'?'stats':'list')
@@ -368,7 +375,7 @@ async function act(a,v){
     case 'commit':return commit()
     case 'detail':return detail(+v)
     case 'manual':return draft()
-    case 'photos':if(demo)throw Error('请先退出演示。');return by('album').click()
+    case 'photos':return chooseBalancePhoto('')
     case 'downloadModel':return prepareEngine('download')
     case 'pickModel':return by('modelFile').click()
     case 'photoCommit':return savePhotos()
@@ -381,7 +388,6 @@ async function act(a,v){
     case 'allpending':return allPending(pending)
     case 'albumDay':return fixAlbumDate(v)
     case 'quick':return quickSetup()
-    case 'savequick':return saveQuick()
     case 'commitInbox':return commitInbox()
     case 'editline':return editLine(+v)
     case 'cancelLine':case 'saveLine':return finishLine(+v,a==='saveLine')
@@ -405,12 +411,14 @@ async function act(a,v){
         }
       }
       const next=remember&&(remember.checked||changed.merchant===old.merchant)?BookSchema.customize(book,changed.merchant,remember.checked?category:''):book
-      return save({...next,rows:book.rows.map((r,i)=>i===+v?changed:r)},remember?.checked?'已更新，以后将沿用这个分类':'已更新')
+      const affectsBalance=old.cents!==changed.cents||old.kind!==changed.kind||Accounts.cashKey(old.funding)!==Accounts.cashKey(changed.funding)
+      const adjusted=affectsBalance?Accounts.detach(next,new Set([old.id])):next
+      return save({...adjusted,rows:book.rows.map((r,i)=>i===+v?changed:r)},remember?.checked?'已更新，以后将沿用这个分类':'已更新')
     }
     case 'delete':return sheet('删除这笔记录？','<p class="bodycopy">删除后，再次导入原文件时这笔会重新出现。</p><div class="actions">'+btn('close','取消','secondary')+btn('deleteOK','确定删除','secondary danger',v)+'</div>')
-    case 'deleteOK':return save({...book,rows:book.rows.filter((r,i)=>i!==+v)},'已删除')
+    case 'deleteOK':return save({...Accounts.detach(book,new Set([book.rows[+v].id])),rows:book.rows.filter((r,i)=>i!==+v)},'已删除')
     case 'undo':return sheet('撤销本批导入？','<p class="bodycopy">将撤销本批仍在账本中的 '+book.rows.filter(r=>r.batch===v).length+' 笔，包括后来修改过的记录。其他批次不受影响。</p><div class="actions">'+btn('close','取消','secondary')+btn('undoOK','确认撤销','secondary danger',v)+'</div>')
-    case 'undoOK':return save({...book,rows:book.rows.filter(r=>r.batch!==v),history:book.history.filter(h=>h.id!==v)},'已撤销本批导入')
+    case 'undoOK':return save({...Accounts.detach(book,new Set(book.rows.filter(r=>r.batch===v).map(r=>r.id))),rows:book.rows.filter(r=>r.batch!==v),history:book.history.filter(h=>h.id!==v)},'已撤销本批导入')
     case 'backup':panel.close();return download('合账备份-'+today()+'.json',JSON.stringify(book))
     case 'csv':panel.close();return exportCSV()
     case 'recover':return by('restore').click()

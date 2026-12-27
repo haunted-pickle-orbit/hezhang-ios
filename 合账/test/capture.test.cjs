@@ -7,11 +7,12 @@ const ali='支付宝\n付款成功\n实付金额：13.50元\n商户名称：云�
 const multiple='微信支付\n全部账单\n校园食堂 -12.50\n今天 12:10\n城市地铁 -3.00\n昨天 18:20'
 const book={...BookSchema.fresh(),quickLimit:1350}
 const decide=(text,b=book)=>Capture.decide(b,text,now)
-test('旧账本直接兼容，直接入账默认关闭。未授权或高于上限只留草稿',()=>{
+test('旧账本直接兼容，智能入账默认开启，旧金额上限不会拦截信息完整的交易',()=>{
   const legacy=BookSchema.fresh()
   assert.deepEqual(BookSchema.validate(legacy),legacy)
-  assert.equal(decide(wx,legacy).status,'pending')
-  assert.equal(decide(wx.replace('13.50','13.51')).status,'pending')
+  assert.equal(decide(wx,legacy).status,'saved')
+  assert.equal(decide(wx,{...book,smartCapture:false}).status,'pending')
+  assert.equal(decide(wx.replace('13.50','13.51')).status,'saved')
   assert.equal(decide(wx).status,'saved')
   assert.equal(decide(ali).status,'saved')
   assert.equal(decide(ali).book.rows[0].source,'支付宝')

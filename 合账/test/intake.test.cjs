@@ -1,6 +1,6 @@
 const {test}=require('node:test')
 const assert=require('node:assert/strict')
-for(const name of ['ledger','schema','receipt','quick','billlist','wxdetail','wxcards','alicards','accounts','balances','income','bankspend','matching','capture','photos','intake','reconcile'])
+for(const name of ['ledger','schema','receipt','quick','billlist','wxdetail','wxcards','alicards','accounts','balances','income','bankspend','afterbalance','matching','capture','photos','intake','reconcile'])
   require('../src/'+name+'.js')
 const now=new Date(2026,0,5,16,0)
 const card=(shop,time,amount,method='农行储蓄卡')=>[shop,time,'付款成功','￥'+amount,'查看详情','付款方式 '+method].join('\n')
@@ -82,12 +82,12 @@ test('明确负号、无符号、收入逐行判断，不能借用旁边一笔�
   assert.deepEqual([a.added,a.pending,a.sum],[1,2,627])
   assert.deepEqual(a.draft.rows.map(r=>r.kind),['expense','income'])
 })
-test('支付失败、敏感信息不应自动保存。已设置的限额逐笔生效',()=>{
+test('支付失败、敏感信息不应自动保存。旧金额上限不再拦截',()=>{
   assert.throws(()=>run(first.replace('付款成功','付款失败')))
   assert.throws(()=>run(first+'\n验证码 123456'))
   const a=run(three,{...BookSchema.fresh(),quickLimit:1000})
-  assert.deepEqual([a.added,a.sum,a.pending],[2,1254,1])
-  assert.match(a.draft.rows[0].reason,/上限/)
+  assert.deepEqual([a.added,a.sum,a.pending],[3,2554,0])
+  assert.equal(a.draft,undefined)
 })
 test('同一个截图条目不能抹去文件中同分钟的两张不同订单',()=>{
   const b=run(first).book
@@ -95,4 +95,66 @@ test('同一个截图条目不能抹去文件中同分钟的两张不同订单',
   const plan=Reconcile.plan(b,[{records,source:'支付宝'}])
   assert.equal(plan.duplicates,1)
   assert.equal(plan.fuzzy.length,1)
+})
+
+test('相册与快捷指令只忽略营销行，三张付款卡片均保留，第二次都跳过',()=>{
+  const screen=[first,other,'本次奖励 领本周到店支付红包 去看看',yesterday].join('\n')
+  const a=run(screen)
+  assert.deepEqual([a.added,a.pending,a.sum],[3,0,2554])
+  assert.equal(run(screen,a.book).duplicate,3)
+  const dates=screen.replace('昨天 13:22','2026-01-04 13:22').replace('昨天 11:33','2026-01-04 11:33').replace('11:33','2026-01-05 11:33')
+  const rows=photo(dates)
+  assert.equal(rows.length,3)
+  assert.ok([...Intake.check(BookSchema.fresh(),rows,now).values()].every(d=>d.auto))
+  assert.ok([...Intake.check(a.book,rows,now).values()].every(d=>d.state==='duplicate'))
+  assert.equal(run(first.replace('春日书屋','红包便利店')).added,1)
+})
+
+test('同一交易先扫银行或先扫支付平台结果一致，余额补齐且不会新增重复历史',()=>{
+  const bank='【中国农业银行】您尾号0000的储蓄卡于2026年01月05日11:33在春日书屋消费人民币6.27元，余额人民币410.45元。'
+  const receipt='支付宝\n付款成功\n实付金额：6.27元\n商户名称：春日书屋\n今天 11:33\n付款方式 农业银行储蓄卡'
+  assert.equal(run(receipt).book.rows[0].date,'2026-01-05 11:33:00')
+  for(const bill of [first,receipt]){
+    const one=run(bill).book
+    const two=run(bank,one)
+    assert.deepEqual([two.added,two.duplicate,two.pending],[0,1,0])
+    const fromPhoto=Intake.syncDuplicates(one,Intake.check(one,photo(bank),now),now)
+    const album=[{...photo(receipt)[0],needsDate:false},{...photo(bank)[0],pic:1}]
+    const ds=Intake.check(BookSchema.fresh(),album,now)
+    const combined=Intake.batch(BookSchema.fresh(),album.filter(r=>ds.get(r).auto),'相册截图',now,ds)
+    const bankFirst=run(bank).book
+    const reverse=run(bill,bankFirst)
+    assert.ok(reverse.duplicate===1||reverse.status==='duplicate')
+    for(const b of [two.book,fromPhoto,combined,reverse.book||bankFirst]){
+      assert.equal(b.rows.length,1)
+      assert.equal(b.history.length,1)
+      assert.equal(Accounts.report(b,now).sum,41045)
+      assert.equal(Accounts.report(b,now).uncertain,0)
+      assert.equal(b.balances[0].anchorId,b.rows[0].id)
+    }
+    assert.equal(run(bank,two.book).book,two.book)
+    assert.equal(run(bank,{...one,smartCapture:false}).book.balances,undefined)
+  }
+})
+
+test('已入账的一笔不能抵消同屏多笔，未来时间与日期不完整的记录保留核对',()=>{
+  const book=run(first).book
+  const repeated=run(first+'\n'+first,book)
+  assert.deepEqual([repeated.duplicate,repeated.pending,repeated.added],[1,1,0])
+  assert.equal(Intake.outstanding(book,[repeated.draft]).length,1)
+  const bank={...book,rows:book.rows.map(r=>({...r,source:'银行'}))}
+  const r={...book.rows[0],id:'',confident:true,order:'ALI900001',pic:0}
+  const rows=[r,{...r,order:'ALI900002',pic:1}]
+  const decisions=Intake.check(bank,rows,now)
+  assert.deepEqual(rows.map(t=>decisions.get(t).state),['duplicate','possible'])
+  assert.equal(run(first.replace('11:33','19:33')).pending,1)
+  assert.equal(run('支付宝\n付款成功\n商户名称 春日书屋\n¥6.27\n交易时间 2026-01-05').status,'pending')
+})
+
+test('商户漏识别但平台单号、方向、金额全对，仍然跳过，金额冲突要核对',()=>{
+  const text='支付宝\n账单详情\n交易成功\n交易对方 春日书屋\n实付金额 ¥6.27\n交易时间 2026-01-05 11:33:32\n付款方式 农业银行储蓄卡\n支付宝交易号 ALI900001'
+  const first=run(text).book
+  const missing=text.replace('交易对方 春日书屋\n','')
+  assert.equal(run(missing,first).status,'duplicate')
+  assert.equal(run(missing.replace('6.27','6.37'),first).pending,1)
 })

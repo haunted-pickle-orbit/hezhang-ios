@@ -1,7 +1,7 @@
 const fs=require('node:fs'), path=require('node:path')
 const root=__dirname, out=path.resolve(root,'..'), src=n=>fs.readFileSync(path.join(root,'src',n),'utf8').replace(/\r\n/g,'\n')
 const vendor=n=>fs.readFileSync(path.join(root,'vendor',n),'utf8').replace(/\r\n/g,'\n')
-const shared=['ledger.js','schema.js','receipt.js','quick.js','billlist.js','wxdetail.js','wxcards.js','alicards.js','accounts.js','balances.js','income.js','bankspend.js','matching.js','capture.js','photos.js','intake.js']
+const shared=['ledger.js','schema.js','receipt.js','quick.js','billlist.js','wxdetail.js','wxcards.js','alicards.js','accounts.js','balances.js','income.js','bankspend.js','afterbalance.js','matching.js','capture.js','photos.js','intake.js']
 const bundle=files=>files.map(src).join('\n;\n')
 const notices=vendor('JSZip-LICENSE.md').split(/\r?\n/).slice(0,25).join('\n')+'\n'+vendor('Lucide-LICENSE.txt')+'\n'+vendor('ONNX-LICENSE.txt')+'\n'+vendor('SHA-LICENSE.txt')
 const page=(phone=false)=>src('index.html').replace('</body>',()=> '<!--\n'+notices.replaceAll('--','—')+'\n-->\n</body>').replace('/*STYLE*/',()=>src('style.css')+'\n'+src('glass.css'))

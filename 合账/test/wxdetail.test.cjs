@@ -51,12 +51,12 @@ test('收单行与付款行不同时只认支付方式对应的银行，列错�
    assert.doesNotMatch(JSON.stringify(x.row),/工商银行|中国农业|储蓄卡\(/)
  }
 })
-test('同单号去重，已关闭和超过上限不直接保存，正常退款和混合金额保持警惕',()=>{
+test('同单号去重，旧金额上限不再拦截，正常退款和混合金额保持警惕',()=>{
  const b=decide(text).book
  assert.equal(decide(text,b).status,'duplicate')
  assert.equal(decide(text.replace('-4.00','-6.00'),b).status,'pending')
- assert.equal(decide(text,BookSchema.fresh()).status,'pending')
- assert.equal(decide(text,{...book,quickLimit:399}).status,'pending')
+ assert.equal(decide(text,BookSchema.fresh()).status,'saved')
+ assert.equal(decide(text,{...book,quickLimit:399}).status,'saved')
  for(const bad of ['已退款','已退回','退款中','支付失败','短信验证码','支付密码','动态口令','银行卡号','OTP','+¥10.00','本月支出']){
    assert.throws(()=>decide(text+'\n'+bad))
  }

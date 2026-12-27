@@ -6,7 +6,7 @@
   const event=/动账(?:通知|提醒)|(?:账户|帐户|余额|资金)(?:变动|变更)(?:通知|提醒)|(?:消费|交易|扣款|支出)(?:详情|通知|提醒)|借方发生额/
   const expense=/支出|消费|扣款|借方发生额|支付(?:人民币|¥|\d)|交易金额:?(?:人民币|¥)?-/
   const sms=/您(?:的)?(?:尾号|账户|帐户|卡号|储蓄卡|借记卡|\d{4}卡)|尾号[:为]?\d{4}(?:的)?(?:账户|卡|储蓄卡|借记卡)/
-  const skip=/还款|转[账帐入出]|汇款|汇出|提现|取现|取款|存款|存入|贷款|借款|充值|理财|赎回|退款|退回|冲正|撤销|返还|收入|收款成功|到账通知|贷方发生额|结息|工资|信用卡|贷记卡|分期|手续费扣款|代还|红包|失败|未成功|不成功|未支付|未扣款|待支付|待扣款|处理中|待确认|取消|关闭|冻结|预授权|待入账|异常|未完成|外币|境外|美元|日元|港币|欧元|USD|HKD|JPY|EUR|[$€£]/i
+  const skip=/还款|转[账帐入出]|汇款|汇出|提现|取现|取款|存款|存入|贷款|借款|充值|理财|赎回|退款|退回|冲正|撤销|返还|收入|收款成功|到账通知|贷方发生额|结息|工资|信用卡|贷记卡|分期|手续费扣款|代还|失败|未成功|不成功|未支付|未扣款|待支付|待扣款|处理中|待确认|取消|关闭|冻结|预授权|待入账|异常|未完成|外币|境外|美元|日元|港币|欧元|USD|HKD|JPY|EUR|[$€£]/i
   const other=/收单机构|收单银行|清算机构|支付服务机构|付款方式|支付方式|微信支付订单|支付宝交易号|账单详情|支付详情|付款详情|交易单号|账单列表|收支明细|全部交易|本月支出|支出统计|交易列表|全部账单/
   const bankTitle=/^(?:中国)?[\u3400-\u9fff]{1,10}银行|^(?:农行|工行|中行|建行|交行|招行|ABC|ICBC|CCB|BOC|CMB)/i
   function issuer(body) {
@@ -57,7 +57,7 @@
   }
   function amount(s){
     // 余额、优惠和手续费不是本次扣款额。一次只接受一个带方向或币种的候选。
-    const body=s.replace(/(?:余额(?:为)?|手续费|优惠(?:金额)?|原价|累计消费|剩余额度)(?:\((?:人民币|元|CNY)\))?[:\s]*(?:人民币|CNY|RMB)?[¥\s]*[\d,.]+元?/gi,' ')
+    const body=s.replace(/(?:余额(?:为)?|手续费|红包(?:抵扣|优惠|立减|减免)|优惠(?:金额)?|原价|累计消费|剩余额度)(?:\((?:人民币|元|CNY)\))?[:\s]*(?:人民币|CNY|RMB)?[-¥\s]*[\d,.]+元?/gi,' ')
       .replace(/(?:消费|扣款|支付)\([^()\n]{1,48}\)/g,'消费')
     const token=/(?:借方发生额|(?:消费|支出|扣款|支付|交易)(?:成功)?(?:金额)?(?:\((?:人民币|元)\))?|金额)?[:\s]*[-]?[\s]*(?:人民币|CNY|RMB|¥)\s*[-]?\s*[\d,]+(?:\.\d+)?元?|(?:借方发生额|消费金额|支出金额|扣款金额|交易金额|支付金额|金额|支出|消费|扣款|支付)[:\s]*-?[\d,]+(?:\.\d+)?元?|-\s*\d+\.\d{1,2}(?:元)?/gi
     const candidates=[...body.matchAll(token)]
@@ -72,12 +72,12 @@
   }
   function parse(text,now=new Date()){
     if(typeof text!=='string'||!text.trim()||text.length>40000)return null
-    const body=text.normalize('NFKC').replace(/[\u200b-\u200f\ufeff]/g,'').replace(/\r\n?/g,'\n')
+    const body=Ledger.cleanPromos(text).normalize('NFKC').replace(/[\u200b-\u200f\ufeff]/g,'').replace(/\r\n?/g,'\n')
       .replace(/[−–—﹣]/g,'-').replace(/([\u3400-\u9fff])[ \t]+(?=[\u3400-\u9fff])/g,'$1')
       .replace(/(\d)[ \t]*[:∶][ \t]*(?=\d\d)/g,'$1:').replace(/(\d)[ \t]*时[ \t]*(\d\d)分/g,'$1:$2')
       .split('\n').map(x=>x.trim()).filter(Boolean).join('\n').replace(/^\d\d?:\d\d(?:\s*(?:4G|5G|LTE))?\n/,'')
     const compact=body.replace(/\s/g,'')
-    if(other.test(compact)||skip.test(compact)||/额度|消费券|积分兑换|预约扣款|即将扣款|扣款计划|代扣提醒|尚未|预计|拟消费|消费预算/.test(compact)||/^(?:合账来源[:：])?(?:微信|支付宝)/.test(body))return null
+    if(other.test(compact)||skip.test(compact)||Ledger.giftTransaction(body)||/额度|消费券|积分兑换|预约扣款|即将扣款|扣款计划|代扣提醒|尚未|预计|拟消费|消费预算/.test(compact)||/^(?:合账来源[:：])?(?:微信|支付宝)/.test(body))return null
     const bank=issuer(body)
     if(!bank||(!event.test(compact)&&!sms.test(compact)))return null
     if(!expense.test(compact))return null
@@ -94,6 +94,7 @@
       const cents=amount(card),when=stamp(card,now)
       if(!cents||!when){skipped++;continue}
       const name=merchant(card)
+      if(Ledger.giftTransaction(name)){skipped++;continue}
       const funding=bank+(/借记卡|储蓄卡|灵通卡/.test(c)?'储蓄卡':'')
       const confident=!!name&&!when.needsDate&&['minute','second'].includes(when.timePrecision)&&
         when.date<=dateOf(now)+' '+pad(now.getHours())+':'+pad(now.getMinutes())+':'+pad(now.getSeconds())

@@ -11,7 +11,7 @@
       !/[:¥<>@]|\d{5}|单号|银行|付款|支付|收款|退款|服务由|信用卡|储蓄卡|交易|财付通|凭证|状态|当前|账单|备注|手机|扫码|验证|密码|优惠|订单|^\d+年/.test(name)
   }
   function capture(text,now){
-    const raw=text.normalize('NFKC').replace(/[\u200b-\u200f\ufeff]/g,'')
+    const raw=Ledger.cleanPromos(text).normalize('NFKC').replace(/[\u200b-\u200f\ufeff]/g,'')
       .replace(/[−–—﹣]/g,'-').replace(/(\d)。( ?\d)/g,'$1.$2')
     const s=raw.replace(/\s/g,'')
     if(!/(?:当前|交易)状态/.test(s)||!/(?:支付|付款)时间/.test(s)||
@@ -79,7 +79,8 @@
       return hold('请确认这笔微信支出的商户、金额和时间。')
     if(!amount.includes('¥')&&!/收单机构/.test(s))return hold('请核对人民币金额。')
     // 仅为已验证的微信商户详情接受无货币符号的负数。通用付款页保留原规则。
-    if(/[€$£₩]|外币|美元|日元|港币|港元|外汇|汇率|境外|跨境|[A-Z]{3}\d|USD|HKD|JPY|EUR|退款|转账|转帐|充值|提现|还款|红包|代付|分期|冲正|优惠|折扣|立减|应付|原价|手续费|组合支付|账户余额|待确认|未完成|异常|(?:¥|元).*(?:¥|元)/i.test(clean))
+    if(Ledger.giftTransaction(raw)||Ledger.giftTransaction(merchant)||
+       /[€$£₩]|外币|美元|日元|港币|港元|外汇|汇率|境外|跨境|[A-Z]{3}\d|USD|HKD|JPY|EUR|退款|转账|转帐|充值|提现|还款|代付|分期|冲正|优惠|折扣|立减|抵扣|应付|原价|手续费|组合支付|账户余额|待确认|未完成|异常|(?:¥|元).*(?:¥|元)/i.test(clean))
       return hold('请核对金额和交易类型。')
     return {draft,eligible:true,reason:''}
   }

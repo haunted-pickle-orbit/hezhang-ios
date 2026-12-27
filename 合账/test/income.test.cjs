@@ -49,6 +49,38 @@ test('支付宝只记明确的净到账，订单金额、手续费和可用余�
   assert.equal(x.rows[0].confident,true)
 })
 
+test('交易成功与收款方相邻不能拼成收入，收款账户不能盖过实付金额',()=>{
+  const text='支付宝\n账单详情\n交易成功\n收款方 春日书屋\n实付金额 ¥6.27\n交易时间 2026-01-05 11:33:32\n付款方式 农业银行储蓄卡\n支付宝交易号 ALI900001'
+  for(const name of ['收款方','收款方名称','收款人']){
+    const paid=text.replace('收款方',name)
+    assert.equal(parse(paid),null)
+    assert.equal(parse(paid.replace('实付金额 ','')+'\n收款账户 工商银行储蓄卡'),null)
+    assert.equal(parse(paid.replace('交易成功\n','交易成功 ')),null)
+  }
+  for(const label of ['实付金额','实际支付','实际付款金额','支付金额','付款金额']){
+    assert.equal(parse(text.replace('收款方','交易对方').replace('实付金额',label)+'\n收款账户 余额'),null)
+  }
+  const incoming='支付宝\n成功收款\n¥6.27\n付款人 春日书屋\n收款账户 余额\n交易时间 2026-01-05 11:33:32'
+  assert.equal(parse(incoming).rows[0].confident,true)
+  assert.equal(parse(incoming.replace('成功收款','收款成功').replace('¥6.27','付款金额 ¥6.27')).rows[0].kind,'income')
+})
+
+test('同一支付宝付款页走操作按钮或相册时按付款方银行记一笔支出',()=>{
+  for(const name of ['schema','receipt','quick','billlist','wxdetail','wxcards','alicards','accounts','balances','bankspend','afterbalance','matching','capture','photos','intake']){
+    require('../src/'+name+'.js')
+  }
+  const text='支付宝\n账单详情\n交易成功\n收款方 春日书屋\n实付金额 ¥6.27\n交易时间 2026-01-05 11:33:32\n付款方式 农业银行储蓄卡\n支付宝交易号 ALI900001'
+  const fields=r=>[r.source,r.kind,r.merchant,r.cents,r.funding,r.date]
+  const expected=['支付宝','expense','春日书屋',627,'农业银行储蓄卡','2026-01-05 11:33:32']
+  for(const suffix of ['', '\n收款账户 工商银行储蓄卡', '\n收款账户 支付宝余额']){
+    const s=text+suffix
+    const result=Intake.shortcut(BookSchema.fresh(),s,now)
+    assert.deepEqual([result.added,result.pending],[1,0])
+    assert.deepEqual(result.book.rows.map(fields),[expected])
+    assert.deepEqual(PhotoBatch.parse(s,now).rows.map(fields),[expected])
+  }
+})
+
 test('支付宝收款详情的转入账户是目标账户，真实转账或转入仍需人工确认',()=>{
   const s='支付宝\n收款成功\n付款人：星月商店\n到账金额 +12.15\n转入账户 支付宝余额\n到账时间 2026-03-02 11:05'
   const row=parse(s).rows[0]

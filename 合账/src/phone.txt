@@ -78,7 +78,11 @@ async function launch(){
           if(fm.readString(dest)!==data)throw Error('未能保存草稿，请检查可用空间。')
         }
       }
-      if(result.status==='balances'){
+      if(result.status==='balanceHint'){
+        if(!result.duplicate)persist(JSON.stringify(result.book))
+        msg='余额 '+amount(result.cents)+'，还缺账户名。打开合账点「选择余额账户」即可。'
+      }
+      else if(result.status==='balances'){
         if(result.updates.length&&!result.preview)persist(JSON.stringify(result.book))
         const list=result.report.list.map(r=>Accounts.label(r.funding)+' '+amount(r.value))
         const title=result.preview?'余额预览，未保存':result.updates.length?'已同步余额，不计收入':result.duplicate?'余额已同步':'余额未更新'
@@ -89,10 +93,12 @@ async function launch(){
         persist(JSON.stringify(result.book))
         msg=result.row.source+'支出 '+amount(result.row.cents)+' 已记入合账。'+(result.row.funding?' 扣自'+Accounts.label(result.row.funding):' 扣款账户未标明。')
       }else if(result.status==='batch'&&(result.added||result.duplicate||!queued)){
-        if(result.added)persist(JSON.stringify(result.book))
+        if(result.book!==book)persist(JSON.stringify(result.book))
+        const synced=(result.book.balances||[]).filter(x=>x.anchorId&&!(book.balances||[]).includes(x))
         const accounts=(result.groups||[]).map(g=>[Accounts.label(g.funding),g.income?'收入 '+amount(g.income):'',g.expense?'支出 '+amount(g.expense):''].filter(Boolean).join(' '))
         const income=(result.groups||[]).reduce((n,g)=>n+g.income,0)
         msg=['已识别 '+result.n+' 笔',result.added?'已入账 '+result.added+' 笔':'',...accounts,
+          ...synced.map(x=>Accounts.label(x.funding)+'余额已更新至 '+amount(x.cents)),
           income?'收入合计 '+amount(income):'',result.sum>income?'支出合计 '+amount(result.sum-income):'',
           result.duplicate?'跳过重复 '+result.duplicate+' 笔':'',queued?'待核对 '+queued+' 笔':'',
           heldBefore?'已有 '+heldBefore+' 笔待核对，没有重复添加':'',result.skipped?'未能识别 '+result.skipped+' 处':''].filter(Boolean).join(' · ')

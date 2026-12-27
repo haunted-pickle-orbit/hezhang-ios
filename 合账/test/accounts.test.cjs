@@ -1,6 +1,6 @@
 const {test}=require('node:test')
 const assert=require('node:assert/strict')
-for(const name of ['ledger','schema','accounts','balances','receipt','quick','wxdetail','wxcards','alicards','income','bankspend','billlist','matching','capture','photos','intake'])
+for(const name of ['ledger','schema','accounts','balances','receipt','quick','wxdetail','wxcards','alicards','income','bankspend','afterbalance','billlist','matching','capture','photos','intake'])
   require('../src/'+name+'.js')
 
 const now=new Date(2026,2,3,21,30,45)
@@ -66,19 +66,21 @@ test('微信与支付宝按实际扣款银行合并，确认退款返还至原�
   assert.deepEqual(report(undone),report(book))
 })
 
-test('四渠道到账逐笔入账，通知附带的余额和付款人卡号均不能覆盖实收账户',()=>{
+test('四渠道到账正确归集，交易后的余额校准一次，付款人卡号不参与计算',()=>{
   let book=snapshot()
   for(const [text,name,cents] of [[cash,'零钱',880],[wallet,'余额',985],[salary,'农业银行',100000],[interest,'工商银行',116]]){
     const x=run(text,book)
     assert.deepEqual([x.status,x.added,x.pending,x.sum],['batch',1,0,cents])
     assert.deepEqual(x.groups,[{funding:name,income:cents,expense:0,refund:0,n:1}])
-    assert.deepEqual(x.book.balances,book.balances)
+    if(text===cash)assert.deepEqual(x.book.balances,book.balances)
+    else assert.equal(x.book.balances.find(r=>r.funding===name).anchorId,x.book.rows.at(-1).id)
     book=x.book
     const again=run(text,book)
     assert.deepEqual([again.added,again.duplicate,again.pending],[0,1,0])
   }
-  assert.deepEqual(values(book),{'零钱':13180,'余额':20985,'农业银行':150000,'工商银行':60116})
-  assert.equal(report(book).sum,244281)
+  assert.deepEqual(values(book),{'零钱':13180,'余额':18270,'农业银行':800000,'工商银行':98300})
+  assert.equal(report(book).sum,929750)
+  assert.equal(report(book).uncertain,0)
   assert.deepEqual(book.rows.map(r=>[r.source,r.kind,r.category]),['微信','支付宝','银行','银行'].map(s=>[s,'income','收入']))
   assert.equal(book.rows[2].id,'bank:t:BANK20260303001')
   assert.doesNotMatch(JSON.stringify(book),/尾号|8,000|信用卡|983\.00|余额更新时间/)
@@ -97,10 +99,10 @@ test('银行收入在相册和操作按钮间查重，同一交易号金额不�
   assert.equal(Intake.check(run(salary,book).book,rows,now).get(r).state,'duplicate')
   const conflict=run(salary.replace('1,000.00','1,100.00'),imported)
   assert.deepEqual([conflict.added,conflict.pending,conflict.duplicate],[0,1,0])
-  assert.equal(values(conflict.book).农业银行,150000)
+  assert.equal(values(conflict.book).农业银行,800000)
 })
 
-test('相对时间的收入截图待核对，快捷指令可用当日时间。转账、账户不明、超限均停在草稿',()=>{
+test('相对时间的收入截图待核对，快捷指令可用当日时间。转账、账户不明或关闭智能入账时停在草稿',()=>{
   const book=snapshot()
   const today=cash.replace('2026年3月3日','今天')
   const rows=photo(today)
@@ -109,7 +111,7 @@ test('相对时间的收入截图待核对，快捷指令可用当日时间。�
   assert.equal(run(today,book).added,1)
   const transfer='微信支付\n收到转账\n来自：测试甲\n+¥10.50\n到账账户 零钱\n今天 15:10'
   for(const result of [run(transfer,book),run(cash.replace('收款账户：零钱',''),book),
-    run(wallet,{...book,quickLimit:100}),run(salary,{...book,smartCapture:false})]){
+    run(salary,{...book,smartCapture:false})]){
     assert.deepEqual([result.added,result.pending,result.book.rows.length],[0,1,0])
     assert.equal(report(result.book).sum,142300)
   }
@@ -184,13 +186,13 @@ test('新旧备份可恢复，拒绝重复账户、无效金额时间和非法�
   }
 })
 
-test('农行与微信的同笔支出仅扣一次，银行余额字段不会覆盖账户',()=>{
+test('农行与微信的同笔支出仅扣一次，明确的交易后余额校准一次',()=>{
   const bank='【中国农业银行】您尾号0000的储蓄卡于2026年03月03日12:35在校园餐厅消费人民币23.40元，余额人民币4,201.45元。'
   const wx='微信支付\n账单详情\n校园餐厅\n-23.40\n支付成功\n支付时间 2026-03-03 12:35:12\n支付方式 农业银行储蓄卡'
   const a=run(bank,snapshot())
   assert.equal(a.added,1)
   assert.equal(a.book.rows[0].funding,'农业银行储蓄卡')
-  assert.equal(values(a.book).农业银行,47660)
+  assert.equal(values(a.book).农业银行,420145)
   assert.equal(run(wx,a.book).status,'duplicate')
   const b=run(wx,snapshot())
   assert.equal(b.added,1)
@@ -208,9 +210,63 @@ test('收支混合账单只归入明确的到账账户和扣款账户',()=>{
 })
 
 test('孤立的余额金额不自动入账，相册可选账户，明确快捷来源可直接同步',()=>{
-  assert.throws(()=>run('余额（元）\n275.00'),/没有账户名称/)
+  const hint=run('余额（元）\n275.00')
+  assert.equal(hint.status,'balanceHint')
+  assert.equal(hint.book.balanceHints[0].cents,27500)
+  assert.equal(hint.book.rows.length,0)
+  assert.equal(run('余额（元）\n275.00',hint.book).book.balanceHints.length,1)
   assert.deepEqual(Balances.parse('余额（元）\n275.00',now,true).items.map(x=>[x.funding,x.cents]),[['',27500]])
   assert.equal(values(run('合账来源：支付宝\n余额（元）\n275.00').book).余额,27500)
   assert.equal(values(run('合账来源：工行手机银行\n账户余额（元）\n100.00').book).工商银行,10000)
   assert.equal(Balances.parse('信用卡\n可用余额 200.00',now,true),null)
+})
+
+test('批量余额逐账户决定，只核对无来源、时间冲突或未标时间的覆盖',()=>{
+  const old=snapshot()
+  const known=item('零钱',19200,'2026-03-03 13:00:00')
+  const latest={...known,cents:19500,date:'2026-03-03 14:00:00'}
+  const missing={...known,funding:''}
+  const uncertain={...known,funding:'余额',timePrecision:'estimated'}
+  const same={...known,funding:'工商银行',cents:60900}
+  const conflict={...same,cents:61500}
+  const bank={...known,funding:'农业银行储蓄卡',date:'2026-03-03 19:12:46',timePrecision:'estimated',trustedTime:true}
+  const plan=Accounts.plan(old,[known,latest,missing,uncertain,same,conflict,bank],now)
+  assert.deepEqual(plan.auto,[latest,bank])
+  assert.deepEqual(plan.review,[missing,uncertain,same,conflict])
+  assert.equal(plan.skipped,1)
+  const next=Accounts.apply(old,plan.auto,now).book
+  assert.deepEqual(values(next),{'零钱':19500,'余额':20000,'农业银行':19200,'工商银行':60000})
+  assert.equal(next.rows.length,0)
+  assert.equal(Accounts.plan(next,[known,latest,bank],now).skipped,3)
+  assert.equal(Accounts.plan({...old,smartCapture:false},[latest],now).review.length,1)
+})
+
+test('删除或撤销校准过余额的流水时恢复原余额，保留其他账户独立校准',()=>{
+  const initial=snapshot()
+  const withSalary=run(salary,initial).book
+  const current=run(interest,withSalary).book
+  const again=Accounts.detach(current,new Set([current.rows[0].id]))
+  assert.equal(again.balances.find(r=>r.funding==='农业银行').cents,50000)
+  assert.deepEqual(again.balances.find(r=>r.funding==='工商银行'),current.balances.find(r=>r.funding==='工商银行'))
+  const removed=Accounts.detach(current,new Set(current.rows.map(r=>r.id)))
+  assert.deepEqual(removed.balances,initial.balances)
+  assert.deepEqual(Accounts.detach(run(salary).book,new Set([current.rows[0].id])).balances,[])
+})
+
+test('首页合计只加已录账户的现有余额，同一张卡跨平台支出、零钱收入和退款各归各处',()=>{
+  const base=run('农业银行\n账户余额 500.00\n微信零钱 80.00\n余额更新时间 '+stamp).book
+  assert.equal(report(base).sum,58000)
+  const wx='微信支付\n账单详情\n春水书屋\n-20.00\n支付成功\n支付时间 2026-03-03 12:35:12\n支付方式 农业银行储蓄卡'
+  const ali='支付宝\n账单详情\n交易成功\n交易对方 小鹿面馆\n实付金额 ¥10.00\n交易时间 2026-03-03 13:42:32\n付款方式 农业银行储蓄卡\n支付宝交易号 ALI900001'
+  const first=run(wx,base).book
+  assert.deepEqual(values(first),{农业银行:48000,零钱:8000})
+  assert.equal(report(first).sum,56000)
+  const second=run(ali,first).book
+  const third=run(cash,second).book
+  assert.deepEqual(values(third),{农业银行:47000,零钱:8880})
+  const refund={...third.rows[1],id:'partial',kind:'refund',date:'2026-03-03 16:12:15',cents:222}
+  const final={...third,rows:[...third.rows,refund]}
+  assert.deepEqual(values(final),{农业银行:47222,零钱:8880})
+  assert.equal(report(final).sum,56102)
+  assert.equal(Accounts.summary(final.rows).find(r=>r.funding==='农业银行').expense,3000)
 })

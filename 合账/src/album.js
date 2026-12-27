@@ -11,11 +11,12 @@ panel.addEventListener('close',()=>{
   albumSession=null
 })
 by('album').onchange=ev=>{
-  const files=Array.from(ev.target.files)
+  const files=Array.from(ev.target.files),hint=ev.target.dataset.funding||''
+  delete ev.target.dataset.funding
   ev.target.value=''
   if(!files.length||demo)return
   if(masked)return error(Error('请先显示金额，再核对截图。'))
-  albumSession={files,rows:[],bad:[],skipped:0,balances:[]}
+  albumSession={files,hint,rows:[],bad:[],skipped:0,balances:[]}
   prepareEngine('cache').catch(error)
 }
 by('modelFile').onchange=ev=>{
@@ -71,22 +72,23 @@ async function prepareEngine(mode,file){
         if(!Number.isFinite(+base)||base.getFullYear()<2000||+base>+now)base.setTime(+now)
         // 只存指纹和序号。相对日期已被手工修正时也不会再问一次。
         const key=file.size<=20*1024*1024?sha256(new Uint8Array(await file.arrayBuffer())):''
+        const trustedTime=!!file.lastModified&&+base===file.lastModified&&+now-+base>5000
         const snap=Balances.parse(text,base,true)
         if(snap){
           s.skipped+=snap.skipped||0
-          snap.items.forEach((b,j)=>s.balances.push({...b,funding:Accounts.cashKey(b.funding),pic:i,photoKey:key?key+'-'+j:''}))
+          snap.items.forEach((b,j)=>s.balances.push({...b,funding:Accounts.cashKey(b.funding)||(s.files.length===1?s.hint:""),trustedTime,pic:i,photoKey:key?key+'-'+j:''}))
           continue
         }
         const result=PhotoBatch.parse(text,base,meta)
         s.skipped+=result.skipped
         result.rows.forEach((row,j)=>s.rows.push({...row,...meta[j],pic:i,
+          needsDate:row.needsDate&&!(trustedTime&&meta[j].relativeDays!=null&&['minute','second'].includes(meta[j].timePrecision)&&row.date<=Accounts.stamp(base)),
           photoKey:key?key+'-'+j:'',baseDate:[base.getFullYear(),two(base.getMonth()+1),two(base.getDate())].join('-')}))
       }catch{s.bad.push(i+1)}
       progress(i+1,s.files.length)
     }
     if(stopped())return
-    if(s.balances.length)return await showBalanceReview(s)
-    if(!s.rows.length){
+    if(!s.balances.length&&!s.rows.length){
       sheet('没有识别出账单','<p class="bodycopy">请选带有明确账户和金额的收支或余额截图。没有写入记录。</p>'+btn('photoRetry','重新选图','primary full'))
       s.files=[]
       return
@@ -130,14 +132,20 @@ async function routePhotos(s){
     if(d.distinctLine)r.distinctLine=true
     review.push(r)
   }
-  if(auto.length){
-    const next=Intake.batch(book,auto,'相册截图')
+  const nextBills=Intake.syncDuplicates(Intake.batch(book,auto,'相册截图',new Date(),options),options)
+  const plan=Accounts.plan(nextBills,s.balances)
+  const result=Accounts.apply(nextBills,plan.auto)
+  const next=result.book
+  s.balances=plan.review
+  s.balanceSkipped=plan.skipped+result.skipped+result.duplicate
+  s.synced=new Set(result.updates.map(r=>r.funding).concat((nextBills.balances||[]).filter(b=>b.anchorId&&!(book.balances||[]).includes(b)).map(r=>r.funding))).size
+  if(next!==book){
     saving=true
     try{
       await write(next)
       book=next
       pending=Intake.outstanding(book,allDrafts)
-      month=months(auto)[0];reset()
+      if(auto.length){month=months(auto)[0];reset()}
       s.added=auto.length;s.sum=totals(auto).net;s.income=totals(auto).income
       s.flow=Accounts.summary(auto).map(g=>[Accounts.label(g.funding),g.income?'收入 '+cash(g.income):'',g.expense?'支出 '+cash(g.expense):''].filter(Boolean).join(' · '))
       render()
@@ -145,8 +153,17 @@ async function routePhotos(s){
     if(!visibleAlbum(s))return
   }
   s.rows=review
-  if(!review.length)return donePhotos(s)
-  showPhotos()
+  balanceFeedback(s)
+  if(s.balances.length)return showBalanceReview(s)
+  nextPhotoReview(s)
+}
+function balanceFeedback(s){
+  s.balanceInfo=[s.synced?'已更新 '+s.synced+' 个账户 · 估算合计 '+cash(Accounts.report(book).sum):'',
+    s.balanceSkipped?'已跳过 '+s.balanceSkipped+' 条较早或重复的余额':''].filter(Boolean).join('，')
+}
+function nextPhotoReview(s){
+  if(s.rows.length)return showPhotos()
+  donePhotos(s)
 }
 function photoCheck(){
   const s=albumSession,decisions=Intake.check(book,s.rows)
@@ -291,6 +308,7 @@ function finishPhoto(i,apply){
     const row={...r,source:platform,kind:by('phKind').value,merchant:by('phName').value.trim(),
       cents:/^\d{1,10}(\.\d{1,2})?$/.test(amount)?Math.round(+amount*100):0,
       date:by('phDay').value+' '+(time.length===5?time+':00':time),needsDate:false,funding:by('phFund').value}
+    if(['source','date','funding','kind','cents','merchant'].some(k=>row[k]!==r[k]))delete row.afterBalance
     if(r.source&&platform!==r.source)row.order=''
     row.timePrecision=!by('phTime').value?'day':time.length===5?'minute':'second'
     row.reason=''
@@ -312,7 +330,8 @@ async function savePhotos(){
     return item
   })
   const history={id:batch,source:s.drafts?'快捷指令':'相册截图',date:today(),n:added.length}
-  const next={...book,rows:book.rows.concat(added),history:[history,...book.history]}
+  const updated={...book,rows:book.rows.concat(added),history:[history,...book.history]}
+  const next=Accounts.syncAfter(updated,added.map((row,i)=>({row,snapshot:rows[i].afterBalance}))).book
   const old=pending
   if(s.drafts){
     // 只移走处理完的组。部分勾选时保留原草稿，已入账的行下次由查重排除。

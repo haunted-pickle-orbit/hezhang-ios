@@ -27,10 +27,11 @@
     return s
   }
   function recognize(text,now=new Date()){
-    const s=fromApp(text)
+    let s=fromApp(text)
     const compact=s.normalize('NFKC').replace(/[\s\u200b-\u200f\ufeff]/g,'')
     if(/验证码|支付密码|动态口令|银行卡号|身份证号|安全码|一次性密码|短信校验码|(?:^|\D)OTP(?:\D|$)|CVV|CVC|(?:银行卡|储蓄卡|借记卡|信用卡|卡号)[:(]*[\d-]{12,}/i.test(compact))
       throw Error('请移除敏感内容，仅截取付款页。')
+    s=Ledger.cleanPromos(s)
     // 先按页面结构分流。单笔的交易单号与底部条码不经过列表的长号码检查。
     const debit=BankSpend.parse(s,now)
     if(debit)return {draft:debit,eligible:false,reason:'请核对银行支出。'}
@@ -67,8 +68,7 @@
     }
     if(match)return hold('发现一笔金额和时间相近的记录，请检查是否重复。')
     if(!eligible)return hold(reason)
-    if(!book.quickLimit)return hold('直接入账未开启。')
-    if(row.cents>book.quickLimit)return hold('金额超过直接入账上限。')
+    if(book.smartCapture===false)return hold('直接入账未开启。')
     return {status:'saved',row,book:BookSchema.validate({...book,rows:book.rows.concat(row)})}
   }
   globalThis.Capture=Object.freeze({index,recognize,decide,fromApp})

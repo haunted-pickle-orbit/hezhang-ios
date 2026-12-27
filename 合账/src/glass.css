@@ -213,3 +213,19 @@ input.photoPick:checked:after,input.include:checked:after,.pickdraft:checked:aft
  .openWallet{padding:0 9px}
  .dhead{flex-wrap:wrap;row-gap:4px}
 }
+
+.assetRows{margin-top:15px;padding-top:12px;border-top:1px solid var(--line)}
+.assetLine{display:grid;width:100%;grid-template-columns:1.16fr 1fr 1fr;align-items:center;gap:8px;min-height:39px;font-size:14px;text-align:right}
+.assetLine>:first-child{display:flex;align-items:center;text-align:left;gap:8px}
+.assetLine .accountDot{width:9px;height:9px}
+.assetLine b,.assetLine span{min-width:0;overflow-wrap:anywhere}
+.assetLine b{font:550 15px -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;letter-spacing:-.25px;font-variant-numeric:tabular-nums}
+.assetLine b:last-child{color:var(--muted);font-weight:450}
+.assetLine b.pos{color:var(--green)}
+.assetHead{min-height:21px;font-size:12px;color:var(--muted);margin-bottom:3px}
+.assetRows+.trend{margin-top:16px}
+.syncLink{padding:0;font-weight:600}
+@media(max-width:375px){.assetLine{font-size:12px;gap:5px}.assetLine b{font-size:13px}.assetLine>:first-child{gap:5px}.assetHead{font-size:11px}}
+.walletScan{display:flex;align-items:center;justify-content:center;gap:9px;margin:12px 0}
+.balanceManual summary{padding:14px 0;color:var(--brand);font-weight:550}
+.balanceManual{margin:8px 0}

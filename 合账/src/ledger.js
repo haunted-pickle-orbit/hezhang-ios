@@ -16,13 +16,74 @@
     ['日用', /日用|百货|超市|便利店|生鲜|买菜|菜场|洗衣|清洁|生活服务|快递|物流|洗护|理发/],
     ['购物', /购物|网购|商场|淘宝|天猫|京东|拼多多|唯品会|闲鱼|抖音商城|服饰|箱包|鞋帽|数码|电子产品|服装|美妆/],
     ['收入', /工资|薪金|奖金|津贴|助学金|奖学金|薪资|利息收入/],
-    ['人情', /人情|红包|礼金|随礼|礼物|亲友/],
+    ['人情', /人情|礼金|随礼|礼物|亲友/],
     ['转账', /转账|转帐|提现|还款|转入余额|转入零钱/]
   ]
   function classify(merchant = '', note = '') {
     const label = merchant + ' ' + note
+    if (label.includes('红包') && giftTransaction(merchant + '\n' + note)) return '人情'
     for (const [name, match] of rules) if (match.test(label)) return name
     return '其他'
+  }
+
+  // 只移除完整的营销短句。用白名单约束其中的词，不能从“领”一路删到下一笔的“红包”。
+  const promoWords = /本次奖励|支付奖励|本次福利|支付有礼|支付有优惠|支付后|付款后|推荐|广告|推广|活动|奖励|福利|惊喜|恭喜你|恭喜您|你有|您有|还有|已为你准备|专属|新人|新客|本周|每周|今日|今天|天天|每天|每日|下次|到店支付|到店付款|到店|消费|外卖|购物|通用|商家|支付宝|微信支付|花呗|付款|支付|红包|最高|最大|至高|随机|大额|现金|可抵|可减|立减|满减|限时|限量|即将过期|等你领|等您领|待领取|待使用|去看看|去领取|立即领取|点击领取|马上领取|免费领取|去使用|立即使用|去领|再领|可领取|可领|领取|领|扫码|签到|抽取|抽|可用|可得|有机会得|去抢|抢|得|个|张|¥?\d{1,5}(?:\.\d{1,2})?元?|[!·,:。>›»→~|]/g
+  const promoStart = /本次奖励|支付奖励|本次福利|支付有礼|支付有优惠|广告|推广|你有|您有|领(?:取)?(?:本周|到店|最高|支付|红包)|天天领|最高可领|红包待领取/
+  const button = /^(?:去看看|去领取|去使用|立即领取|点击领取|马上领取|立即使用|去抢|去领)[!>›»→]*$/
+  function banner(s) {
+    if (s.length > 100 || !s.includes('红包') || /\d{6}|红包.*红包/.test(s) || s.replace(promoWords, '')) return false
+    if (/^[¥\d]/.test(s) && !/^¥?\d+(?:\.\d+)?元红包/.test(s)) return false
+    if (/^(?:支付宝|微信)?红包(?:抵扣|立减|减免|优惠|[¥\d.元]*去看看)/.test(s)) return false
+    // “领取红包”也可能是真实入账，只有带营销提示、面额上限或操作按钮时才移除。
+    return /奖励|福利|广告|推广|支付有礼|支付有优惠|去看看|去领|去使用|去抢|立即|点击|马上|免费|限时|待领取|待使用|等[你您]领|即将过期|最高|至高|天天领|每天领|每日领|再领|可领|领(?:本周|到店|支付|消费)|领\d+(?:\.\d+)?元红包|领红包$/.test(s)
+  }
+  function cleanPromos(input) {
+    if (typeof input !== 'string' || input.length > 40000 || !/红[\s\u200b-\u200f\ufeff]*包/.test(input)) return input
+    const lines = input.split(/\r\n?|\n/)
+    const compact = lines.map(s => s.normalize('NFKC').replace(/[\s\u200b-\u200f\ufeff]/g, ''))
+    const output = []
+    for (let i = 0; i < lines.length; i++) {
+      // OCR 可能把奖励标题、红包面额和按钮分在不同的行，也可能把奖励横幅接在付款方式后面。
+      const line = compact[i]
+      if (!line || (!line.includes('红') && !promoStart.test(line) && !/^(?:最高|领取|再领|领|到店支付|本周)$/.test(line))) {
+        output.push(lines[i]); continue
+      }
+      const at = line.search(promoStart)
+      const suffix = at > 0 && !/(?:已|收到|发给|叫|店名:?|商[户家]名称:?|收款方:?)$/.test(line.slice(0,at))
+      let cut = -1, end = i, s = ''
+      for (let j = i; j < lines.length && j < i + 5; j++) {
+        s += compact[j]
+        if (s.length > line.length + 100) break
+        // 不能吞掉横幅前后的独立实付金额、平台或下一笔商户名。
+        if (j > i && !button.test(compact[j]) && !/红包|最高|等你领|待领取|领$/.test(compact[j])) continue
+        if (j > i && line.includes('红包') && compact[j].includes('红包')) break
+        if (banner(s)) cut = 0
+        else if (suffix && banner(s.slice(at))) cut = at
+        else continue
+        end = j
+      }
+      if (cut < 0) output.push(lines[i])
+      else {
+        // 面额单独一行时，只吸收明确的营销面额，仍保留带收支方向或实付标签的金额。
+        const caption = compact.slice(i,end+1).join('').slice(cut)
+        if (/推广|奖励|待领取|即将过期|广告|最高|至高/.test(caption) && !/\d/.test(caption) &&
+            /^¥?\d{1,5}(?:\.\d{1,2})?元?$/.test(compact[end+1] || '')) end++
+        if (cut) {
+          const raw = lines[i].normalize('NFKC').replace(/[\u200b-\u200f\ufeff]/g, '')
+          output.push(raw.slice(0, [...raw.matchAll(/\S/g)][cut].index).trimEnd())
+        }
+        i = end
+      }
+    }
+    return output.join('\n')
+  }
+
+  function giftTransaction(value) {
+    if (typeof value !== 'string' || !/红[\s\u200b-\u200f\ufeff]*包/.test(value)) return false
+    const body = cleanPromos(value).normalize('NFKC').replace(/[ \t\u200b-\u200f\ufeff]/g, '')
+    // 真实红包有收发动作、交易类型或独立名称。“红包便利店”“红包抵扣”都不代表发红包。
+    return /(?:^|[\n:·(,]|交易(?:类型|对方|分类)|商品(?:说明)?|收款方|商户名称|付款给|支付给)(?:微信(?:支付)?|支付宝|拼手气|普通|群|单个|转账)?红包(?=$|[\n():,·¥+\-]|\d|来自|发给|已领取|已退|收入|支出|已?到账|退回|退款|支付成功|付款成功|使用|对方|金额|详情)/m.test(body) ||
+      /(?:收到了?|已领|领取了?|发出|发送|发放|发了?|收取)(?:微信|支付宝|群|拼手气|普通|[^¥\n]{1,20}的)?红包(?=$|[\n:·¥+\-]|\d|来自|给|成功|已领取|已退|收入|支出|已?到账|退回|退款|金额)/m.test(body)
   }
 
   const text = v => String(v ?? '').replace(/[\uFEFF\u200B]/g, '').trim()
@@ -358,6 +419,6 @@
     return { records: [...index.values()], added, duplicates }
   }
 
-  globalThis.Ledger = Object.freeze({ parse, merge, classify, categories, fundingOf, fundingFromText, fundings,
+  globalThis.Ledger = Object.freeze({ parse, merge, classify, categories, cleanPromos, giftTransaction, fundingOf, fundingFromText, fundings,
     bankOf, cardType, fundingUpgrade, fundingLabels, fundingFor, internalTransfer })
 })()

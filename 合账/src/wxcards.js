@@ -49,7 +49,8 @@
     if (parts.length !== 2) return null
     const merchant = trim(parts[0]).replace(/[ \t]+/g, ' ')
     if (merchant.length < 2 || merchant.length > 64 || !/[\u3400-\u9fffA-Za-z]/.test(merchant) ||
-        /[\r\n<>¥$€£@:+]|[\d.]\s*\.\s*\d|\d{4,}|付款|支付|退款|提现|充值|银行卡|储蓄卡|信用卡|尾号|我的账单|账单详情|交易详情|转账|红包|收款|优惠|还款|服务通知|消息|详情|成功|失败|账户余额|订单/.test(merchant)) return null
+        Ledger.giftTransaction(merchant) ||
+        /[\r\n<>¥$€£@:+]|[\d.]\s*\.\s*\d|\d{4,}|付款|支付|退款|提现|充值|银行卡|储蓄卡|信用卡|尾号|我的账单|账单详情|交易详情|转账|收款|优惠|还款|服务通知|消息|详情|成功|失败|账户余额|订单/.test(merchant)) return null
     const payment = parts[1].match(/^([\s\S]{1,70}?)支付([\s\S]+)$/)
     if (!payment) return null
     const method = payment[1].replace(/\s/g, '')
@@ -64,7 +65,7 @@
   function parse(text, now = new Date()) {
     if (typeof text !== 'string' || !text.trim()) return null
     if (text.length > 40000) throw Error(invalid)
-    const normalized = text.normalize('NFKC').replace(/[\u200b-\u200f\ufeff]/g, '')
+    const normalized = Ledger.cleanPromos(text).normalize('NFKC').replace(/[\u200b-\u200f\ufeff]/g, '')
       .replace(/([\u3400-\u9fff])[ \t]+(?=[\u3400-\u9fff])/g, '$1')
     const compact = normalized.replace(/\s/g, '')
     const menu = /我的账单支付服务/.test(compact)
@@ -75,7 +76,7 @@
     if (!menu && /支付成功|付款成功|支付方式|付款方式|商户单号|交易单号|交易订单号|交易时间|商户全称|商品说明|交易状态|当前状态|收款方/.test(compact)) return null
     if (/验证码|密码|口令|校验码|安全码|身份证|银行卡号|卡号|手机号|OTP|CVV|CVC|\d{11,}/i.test(compact.replace(/[-‐‑–—]/g, '')))
       throw Error(sensitive)
-    if (/支付宝|支付失败|付款失败|交易失败|取消|失败|交易关闭|待付|待支付|未付|未支付|已撤销|支付中|退款|待收款|转账|红包|充值|提现|还款|收款成功|入账|处理中|交易异常/.test(compact))
+    if (Ledger.giftTransaction(normalized) || /支付宝|支付失败|付款失败|交易失败|取消|失败|交易关闭|待付|待支付|未付|未支付|已撤销|支付中|退款|待收款|转账|充值|提现|还款|收款成功|入账|处理中|交易异常/.test(compact))
       throw Error('存在未完成或非消费记录，请单独截取成功付款的卡片。')
     if (!use) throw Error(invalid)
     const start = normalized.indexOf('微信支付')

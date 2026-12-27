@@ -1,25 +1,7 @@
 // 运行在 app.js 的闭包内。桌面端与手机端用同一套预览、核对和查重规则。
 function quickSetup(){
-  const enabled=book.quickLimit>0
-  const allowed=window.onPhone&&!demo
-  const controls=allowed?'<label class="switchline"><span><b>小额支出直接入账</b><small>用于未标交易时间的即时付款页</small></span><input id="qenable" type="checkbox" role="switch" '+(enabled?'checked':'')+'></label>'+
-    '<label id="qlabel" '+(enabled?'':'hidden')+'>单笔上限（元）<input id="qlimit" inputmode="decimal" maxlength="8" value="'+(enabled?book.quickLimit/100:50)+'"></label>':
-    '<p class="banner">'+(demo?'正在演示，请先退出演示。':'这是电脑预览。')+' 在 iPhone 合账里打开此页，可以设置直接入账的金额上限。</p>'
-  sheet('操作按钮记账',controls+
-    '<p class="subhint">在收付款或余额页长按操作按钮。单笔上限适用于收支，超额需核对。</p>'+
-    '<div id="qwarn"></div>'+btn(allowed?'savequick':'close',allowed?'保存设置':'知道了','primary full'))
-  if(allowed)by('qenable').onchange=()=>by('qlabel').hidden=!by('qenable').checked
-}
-function saveQuick(){
-  if(!window.onPhone||demo)return
-  const enabled=by('qenable').checked
-  const v=by('qlimit').value.trim()
-  if(enabled&&(!/^\d{1,5}(\.\d\d?)?$/.test(v)||+v<0.01||+v>10000)){
-    by('qwarn').innerHTML='<p class="banner warn">上限可填 0.01 至 10000 元，最多两位小数。</p>'
-    by('qlimit').focus()
-    return
-  }
-  return save({...book,quickLimit:enabled?Math.round(+v*100):0},enabled?'已保存。请确认快捷指令已绑定。':'已关闭直接入账')
+  sheet('操作按钮记账','<p class="bodycopy">在收付款或余额页长按操作按钮。智能入账会跳过重复记录，只请你核对不确定的部分。</p>'+
+    btn('close','知道了','primary full'))
 }
 function selectAllLines(){
   const safe=[...panel.querySelectorAll('.include:not([data-hit])')]

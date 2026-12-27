@@ -165,19 +165,20 @@ test('点击记一笔后取消输入，不写入本机账本或临时文件', as
   assert.equal(app.files.has(filename), false)
 })
 
-test('用原生页面确认快捷指令支出，再开启直接入账，保留超额草稿', async () => {
+test('用原生页面确认快捷指令支出，再开启智能入账，信息明确时直接保存', async () => {
   const app=phone()
+  app.files.set(filename,JSON.stringify({v:1,rows:[],history:[],smartCapture:false}))
   const pay=amount=>app.open(null,'',[], '微信支付\n支付成功\n收款方：云杉咖啡\n￥'+amount+'\n完成\n付款方式：零钱')
   assert.match((await pay('13.50'))[0],/未开启/)
   const tables=await app.open(0,'待核对')
   assert.ok(tables[1].some(r=>r.includes('13.50')))
   assert.equal(JSON.parse(app.files.get(filename)).rows[0].funding,'零钱')
   assert.ok(!Array.from(app.files.keys()).some(f=>f.includes('draft-')))
-  await app.open(0,'操作按钮记账',['50'])
+  await app.open(0,'操作按钮记账')
   assert.match((await pay('26.60'))[0],/已记入/)
-  assert.match((await pay('60.50'))[0],/上限/)
-  assert.deepEqual(JSON.parse(app.files.get(filename)).rows.map(r=>r.cents),[1350,2660])
-  assert.ok(Array.from(app.files.keys()).some(f=>f.includes('draft-')))
+  assert.match((await pay('60.50'))[0],/已记入/)
+  assert.deepEqual(JSON.parse(app.files.get(filename)).rows.map(r=>r.cents),[1350,2660,6050])
+  assert.ok(!Array.from(app.files.keys()).some(f=>f.includes('draft-')))
 })
 
 test('原生补记支付宝收入和金额错误处理，保留已有记录',async()=>{

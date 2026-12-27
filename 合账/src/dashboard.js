@@ -56,17 +56,39 @@ function render(){
   if(animate&&window.matchMedia('(prefers-reduced-motion:no-preference)').matches&&main.animate)
     main.animate([{opacity:.75,transform:'translateY(5px)'},{opacity:1,transform:'none'}],{duration:200,easing:'ease-out'})
 }
+function accountLines(report,rows,period){
+  const current=new Map(report.list.map(r=>[r.funding,r]))
+  const spent=new Map(Accounts.summary(rows).filter(g=>g.expense||g.refund).map(g=>[g.funding,g.expense-g.refund]))
+  const keys=[...new Set([...Accounts.common,...current.keys(),...spent.keys()])].filter(f=>current.has(f)||spent.has(f))
+  if(!keys.length)return ''
+  const lines=keys.map(f=>{
+    const item=current.get(f),i=Accounts.common.indexOf(f)
+    const title='<i class="accountDot color'+(i<0?4:i)+'"></i>'+e(Accounts.label(f))
+    const available=item?cash(item.value):'—'
+    const net=spent.get(f)||0
+    const value=masked?'••••':net<0?'+'+cash(-net):cash(net)
+    return btn(spent.has(f)?'accountNet':'accountDetail','<span>'+title+'</span><b>'+available+'</b><b class="'+(net<0?'pos':'')+'">'+value+'</b>',
+      'assetLine',f||unknown)
+  }).join('')
+  return '<div class="assetRows"><div class="assetLine assetHead"><span>账户</span><span>当前余额</span><span>'+period+'净支出</span></div>'+lines+'</div>'
+}
 function hero(rows,filtered=false){
-  const t=totals(rows),title=filtered?'筛选后'+(names[kind]||'净支出'):(month===nowMonth()?'本月':Number(month.slice(5))+'月')+'净支出'
-  const value=cash(filtered&&kind?sum(rows,kind):t.net)
+  const t=totals(rows),period=month===nowMonth()?'本月':Number(month.slice(5))+'月'
+  const overview=screen==='list'&&!filtered&&!source
+  const report=overview?Accounts.report(book):null
+  const has=!!report?.list.length
+  const title=has?'总收入 · 当前余额估算':filtered?'筛选后'+(names[kind]||'净支出'):period+'净支出'
+  const value=cash(has?report.sum:filtered&&kind&&kind!=='net'?sum(rows,kind):t.net)
   const display=value.replace(/(-?¥)/,'<span>$1</span>').replace(/(\.\d\d)$/,'<em>$1</em>')
   const zone=(text,n)=>'<div><span>'+text+'</span><b>'+cash(n)+'</b></div>'
   const size=value.length>13?' tiny':value.length>9?' long':''
+  const extra=!overview?zone('收入',t.income)+zone('结余',t.balance):has?zone(period+'净支出',t.net):
+    '<div><span>总收入</span>'+btn('photos','识别余额','link syncLink')+'</div>'
   return '<section class="summary"><div class="cap">'+title+ibtn('mask',masked?'EyeOff':'Eye',masked?'显示金额':'隐藏金额')+
     '<span class="grow"></span>'+(demo?btn('exit','退出演示','tag'):'')+
     (month!==nowMonth()?btn('thismonth','回到本月','todayLink'):'')+'</div>'+
-    '<div class="total'+size+'">'+display+'</div><div class="twocol">'+zone('收入',t.income)+zone('结余',t.balance)+btn('accounts',icon('Wallet')+'账户','openWallet')+'</div>'+
-    trend(rows)+'</section>'
+    '<div class="total'+size+'">'+display+'</div><div class="twocol">'+extra+btn('accounts',icon('Wallet')+'账户','openWallet')+'</div>'+
+    (overview?accountLines(report,rows,period):'')+trend(rows)+'</section>'
 }
 function trend(rows){
   const n=new Date(+month.slice(0,4),+month.slice(5),0).getDate(),days=Array(n).fill(0)

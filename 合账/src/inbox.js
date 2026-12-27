@@ -36,12 +36,11 @@
   function caution(book, d, row, today) {
     if (!canCompare(row) || !row.merchant || /^(?:未知商户|未知|商户|待确认|未识别|未知商家|\/|-+)$/.test(row.merchant))
       return '商户、来源、金额、时间或收支方向不完整。'
-    if (row.kind !== 'expense' || /转[账帐入出]|退款|还款|充值|提现|红包|收入|理财|冲正/.test(row.merchant + text(d.note)))
+    if (row.kind !== 'expense' || Ledger.giftTransaction(row.merchant) || /转[账帐入出]|退款|还款|充值|提现|收入|理财|冲正/.test(row.merchant + text(d.note)))
       return '仅普通消费支出可一并确认。'
     if (d.order && !/^(?:wx|ali):t:/.test(row.id)) return '请核对交易单号。'
     if (row.date.slice(0, 10) !== today) return '非当天付款，请核对日期。'
     if (row.date.endsWith(' 00:00:00')) return '请核对付款时间。'
-    if (book.quickLimit && row.cents > book.quickLimit) return '金额超过直接入账上限。'
     if (d.reason !== safe && d.reason !== suspected) return text(d.reason) || '旧版草稿缺少识别依据，请逐笔核对。'
     return ''
   }
