@@ -1,0 +1,390 @@
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),{chromium}=require('playwright'),vm=require('node:vm')
+const pkg=JSON.parse(fs.readFileSync(path.join(__dirname,'../合账.scriptable'),'utf8'))
+assert.equal(pkg.script,fs.readFileSync(path.join(__dirname,'../合账.js'),'utf8'))
+const mockFiles=new Map(),exported=[],events=[]
+const fm={
+  joinPath:(a,b)=>a+'/'+b,documentsDirectory:()=>'documents',fileExists:p=>mockFiles.has(p),createDirectory:()=>{},listContents:p=>[...mockFiles.keys()].filter(s=>s.startsWith(p+'/')).map(k=>k.slice(p.length+1)),
+  readString:p=>mockFiles.get(p),writeString:(p,v)=>mockFiles.set(p,v),move:(p,q)=>{mockFiles.set(q,mockFiles.get(p));mockFiles.delete(p)},
+  remove:p=>mockFiles.delete(p),copy:(p,q)=>mockFiles.set(q,mockFiles.get(p)),fileSize:p=>fs.statSync(p).size/1024,read:p=>({toBase64String:()=>fs.readFileSync(p).toString('base64')}),fileName:p=>path.basename(p)
+}
+let browser,p,close,up,issues=[],folder=false,scheduleFolder=false,headlessRun=false
+const baseList=fm.listContents
+const sample=path.join(__dirname,'样例')
+fm.listContents=dir=>dir===sample?fs.readdirSync(dir):baseList(dir)
+fm.bookmarkExists=name=>name==='合账自动导入'?folder:name==='合账定时导入'&&scheduleFolder
+fm.bookmarkedPath=()=>sample
+fm.isDirectory=n=>fs.statSync(n).isDirectory()
+fm.modificationDate=n=>fs.statSync(n).mtime
+class WebView{
+ async loadHTML(html){
+   this.front=html.includes('window.__initial=JSON.parse(')
+   this.shown=false
+   // A new Scriptable WebView has its own JS realm. The worker and the main UI
+   // use one Playwright page here, so remove previous globals and timers first.
+   await p.goto('about:blank')
+   await p.setContent(html)
+   if(this.front){
+     assert.equal(await p.locator('#starting').count(),0,'前台页面应在 loadHTML 内自行启动')
+     assert.ok((await p.locator('#page').innerText()).trim(),'打开完整界面前应已生成账本内容')
+   }
+ }
+ async evaluateJavaScript(src,callback){
+   if(this.front!==false&&!this.shown){
+     issues.push('在前台 WebView 呈现前调用了 evaluateJavaScript')
+     assert.fail(issues.at(-1))
+   }
+   // Inspect the immediate value before Playwright can await it. WKWebView rejects Promise objects.
+   return p.evaluate(({src,callback})=>new Promise((resolve,reject)=>{
+     let running=true, early=false, value
+     const receive=v=>{
+       if(running){early=true;value=v;return}
+       if(typeof v!=='string')return reject(Error('Scriptable callback must be a string'))
+       resolve(v)
+     }
+     if(callback)window.completion=receive
+     try{
+       const result=(0,eval)(src)
+       running=false
+       if(result&&typeof result.then==='function')throw Error('Failed evaluating JavaScript: unsupported immediate Promise')
+       if(typeof result!=='string'&&typeof result!=='boolean'&&typeof result!=='number'&&result!=null)throw Error('Unsupported immediate result')
+       if(!callback)resolve(result)
+       else if(early)receive(value)
+     }catch(e){reject(e)}
+   }),{src,callback})
+ }
+ present(){
+   assert(!headlessRun)
+   assert.equal(this.front,true,'只有预载账本的前台 WebView 可以呈现')
+   this.shown=true
+   return new Promise(r=>{close=r;up()})
+ }
+}
+const run=async(arg='',fileURLs=[],native=null,dialogs=[])=>{
+ let visits=0
+ // 只模拟前台加载失败，备用菜单导入文件时的后台解析仍用真实页面。
+ const View=native?class extends WebView{
+   async loadHTML(html){
+     if(html.includes('window.__initial=JSON.parse(')){
+       native.failed++
+       throw Error('模拟前台账本加载失败')
+     }
+     return super.loadHTML(html)
+   }
+ }:WebView
+ class Alert{
+   constructor(){this.title='';this.message='';this.actions=[];this.fields=[]}
+   addAction(title){this.actions.push(title)}
+   addDestructiveAction(title){this.addAction(title)}
+   addCancelAction(){}
+   addTextField(placeholder,value=''){
+     this.fields.push(value)
+     return {setDecimalPadKeyboard(){},setNumberPadKeyboard(){}}
+   }
+   textFieldValue(index){return this.fields[index]}
+   async presentAlert(){return this.choose('alert')}
+   async presentSheet(){return this.choose('sheet')}
+   choose(method){
+     assert(!headlessRun,'后台操作不可弹窗')
+     const {title,message,actions}=this
+     dialogs.push(title)
+     assert.ok(dialogs.length<=10,'原生页面未能正常退出')
+     if(native&&title==='操作未完成'){
+       assert.match(message,/模拟前台账本加载失败/)
+       native.warned=true
+       return 0
+     }
+     if(native&&title==='核对账单'){
+       native.info=message
+       return native.choice
+     }
+     // 先取消自动核对，保留所有草稿，稍后在完整界面核对。
+     if(!title.startsWith('合账')||title.includes('待核对'))return -1
+     assert.equal(method,'sheet')
+     assert.match(message,/净支出/)
+     assert.ok(++visits<=(native?2:1),'关闭备用菜单应退出')
+     if(!native)return -1
+     native.screens.push(message)
+     if(visits>1)return -1
+     const label='导入账单'
+     const index=actions.findIndex(action=>action.includes(label))
+     assert.notEqual(index,-1,'原生首页应能进入'+label)
+     return index
+   }
+ }
+ return vm.runInNewContext('(async()=>{'+pkg.script+'\n})()',{
+   WebView:View,Alert,FileManager:{local:()=>fm},DocumentPicker:{open:async()=>native.files,exportString:(body,name)=>exported.push({body,name})},
+   config:{runsInApp:!headlessRun,runsWithSiri:headlessRun},args:{shortcutParameter:arg,fileURLs},Script:{complete:()=>{},setShortcutOutput:m=>events.push(m)}
+ })
+}
+;(async()=>{
+await run('微信支付\n账单详情\n云杉咖啡\n-13.50\n支付时间 2026-12-25 09:12:03\n当前状态\n支付成功')
+assert.ok(events[0].includes('待核对'));await run('交易失败\n¥3.00');assert.ok(events[1].includes('未记账'))
+browser=await chromium.launch({channel:'chrome',headless:true})
+async function start(files=[],dialogs=[]){
+ p=await browser.newPage({viewport:{width:430,height:932},deviceScaleFactor:1,isMobile:true,hasTouch:true})
+ p.on('console',m=>{if(m.type()==='error')issues.push(m.text())})
+ p.on('pageerror',err=>issues.push(err.message));p.on('request',r=>issues.push(r.url()))
+ p.setDefaultTimeout(3500)
+ close=null
+ const loaded=new Promise(r=>{up=r})
+ const promise=run('',files,null,dialogs)
+ await Promise.race([promise,loaded])
+ assert.equal(typeof close,'function','启动时应自动打开完整界面')
+ assert.ok(dialogs.every(title=>title.includes('待核对')),'完整界面出现前只允许弹出草稿核对')
+ return async()=>{
+   close();await promise
+   if(!files.length)assert.match(dialogs.at(-1),/^合账 · /,'关闭完整界面后应出现备用菜单')
+   await p.close()
+ }
+}
+const a=act=>p.locator('[data-act="'+act+'"]').first().click()
+const wait=word=>p.getByText(word).first().waitFor()
+let end=await start()
+await a('inbox');await a('openpending');await a('submit');await wait('已记一笔');await end()
+assert.equal(JSON.parse(fm.readString('documents/Hezhang-Local-v1/book.json')).rows.length,1)
+end=await start(['微信示例.xlsx','支付宝示例.csv'].map(x=>path.join(__dirname,'样例',x)))
+await wait('默认不导入');await a('commit');await wait('65.85')
+await p.waitForTimeout(80)
+await a('more');await a('backup')
+await p.waitForTimeout(220)
+assert.equal(JSON.parse(exported[0].body).rows.length,10)
+await end()
+end=await start()
+await wait('22.96')
+await p.screenshot({path:path.join(__dirname,'手机模拟.png'),animations:'disabled'});await end()
+mockFiles.clear();folder=true
+end=await start();await wait('65.85')
+const saved=JSON.parse(fm.readString('documents/Hezhang-Local-v1/book.json'))
+assert.equal(saved.consumed.length,2);assert.equal(saved.rows.length,10);await end()
+end=await start();await wait('65.85');await a('import');await a('undo');await a('undoOK');await wait('已撤销');await end()
+end=await start();await wait('导入第一份账单');await end()
+console.log('Folder import, unchanged files skipped, undo survives restart')
+// 新版快捷指令与列表核对。用内存文件系统，实际运行打包后的脚本。
+mockFiles.clear();folder=false
+const snap=async n=>{
+ await p.evaluate(()=>Promise.all(document.getAnimations().map(x=>x.finished.catch(()=>{}))))
+ return p.screenshot({path:path.join(__dirname,n+'.png')})
+}
+const stored=()=>JSON.parse(fm.readString('documents/Hezhang-Local-v1/book.json'))
+const fits=async()=>assert.equal(await p.evaluate(()=>[document.body,document.querySelector('#sheet')].every(el=>el.scrollWidth<=el.clientWidth+1)),true)
+const qr='合账来源：微信\n支付成功\n收款方：云杉咖啡\n￥13.50\n完成'
+const alipay='支付宝\n付款成功\n实付金额：13.50元\n商户名称：云杉咖啡'
+end=await start()
+await snap('手机首次使用')
+await p.emulateMedia({colorScheme:'dark'})
+try{
+ assert.equal(await p.evaluate(()=>matchMedia('(prefers-color-scheme: dark)').matches),true)
+ await fits();await snap('新版空账本')
+ await a('demo');await p.locator('.entry').first().waitFor()
+ await fits();await snap('新版首页')
+ await p.locator('.model[data-act=stats]').click()
+ await wait('每日支出');await fits();await snap('新版统计')
+ await a('list')
+ await a('exit');await wait('导入第一份账单')
+}finally{await p.emulateMedia({colorScheme:null})}
+assert.equal(mockFiles.size,0,'浏览演示账本不应写入本机文件')
+await a('import');await a('quick')
+assert.equal(await p.locator('#qenable').isChecked(),false)
+await p.locator('#qenable').check()
+await p.fill('#qlimit','0');await a('savequick');await wait('上限可填')
+await p.fill('#qlimit','50');await p.locator('#sheet-title').click()
+await a('savequick');await wait('已保存')
+assert.equal(stored().quickLimit,5000)
+await a('quick');await fits();await snap('操作按钮设置');await a('close')
+// 已经开着账本，切去付款再回来。分别覆盖草稿、直接入账以及更新后继续保存。
+await a('list')
+await run(qr.replace('13.50','77.00'))
+await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+await wait('有 1 笔待核对')
+await p.emulateMedia({colorScheme:'dark'})
+await p.waitForFunction(()=>document.getElementById('toast').hidden)
+await snap('待核对入口')
+await p.emulateMedia({colorScheme:null})
+await a('inbox');await a('openpending');await a('ignore')
+await run(qr.replace('13.50','1.23'))
+await a('list');await wait('1.23')
+await a('detail');await a('delete');await a('deleteOK');await wait('已删除')
+assert.equal(stored().rows.length,0)
+await end()
+await run(qr.split('\n'));assert.match(events.at(-1),/已记入合账/)
+assert.equal(stored().rows.length,1)
+await run(qr);assert.match(events.at(-1),/相近/)
+assert.equal(stored().rows.length,1)
+await run(qr.replace('13.50','88.00'));assert.match(events.at(-1),/上限/)
+await run('验证码 123456\n'+qr);assert.match(events.at(-1),/未记账/)
+assert.equal(fm.listContents('documents/Hezhang-Local-v1').filter(n=>n.startsWith('draft-')).length,2)
+end=await start()
+await wait('有 2 笔待核对');await a('detail')
+await p.selectOption('#editcat','学习');await p.check('#remember');await a('update');await wait('已更新')
+await a('inbox');await a('openpending');await a('ignore');await wait('有 1 笔待核对')
+await a('inbox');await a('openpending');await a('ignore');await end()
+await run(alipay);assert.equal(stored().rows[1].category,'学习')
+const time=stored().rows[0].date.slice(11,16)
+const text='微信支付\n全部账单\n云杉咖啡 -13.50\n今天 '+time+'\n校园食堂 -12.50\n今天 12:10\n城市地铁 -3.00\n今天 08:17'
+await run(text);assert.match(events.at(-1),/已识别 3 笔/)
+end=await start()
+await wait('有 3 笔待核对');await a('inbox');await a('openpending')
+await wait('已选 2 笔')
+assert.equal(await p.locator('.include:checked').count(),2)
+await fits();await snap('列表核对')
+await p.locator('[data-act=editline]').nth(1).click();await p.fill('#lmoney','12.80')
+await a('saveLine');await wait('15.80')
+await a('addlist');await wait('已记 2 笔')
+assert.equal(stored().rows.length,4)
+assert.equal(stored().rows[2].cents,1280)
+await end()
+end=await start()
+assert.equal(await p.locator('[data-act=inbox]').count(),0)
+await a('import');await a('undo');await a('undoOK');await wait('已撤销')
+assert.equal(stored().rows.length,2)
+await a('quick');await p.uncheck('#qenable');await a('savequick');await wait('已关闭直接入账')
+await end()
+await run(qr.replace('13.50','15.50'));assert.match(events.at(-1),/未开启/)
+assert.equal(stored().rows.length,2)
+console.log('Quick recording, limit, disable, pending queue, merchant memory, cross-source review, list edits, undo and restart passed.')
+// 微信消息卡片没有日期时，取消原生核对后仍应能在完整界面逐笔确认。
+mockFiles.clear()
+const wxScreen=['微信支付','账单详情 >','橙云咖啡','使用测试银行储蓄卡 (0000) 支付','￥ 11.10',
+  '账单详情 >','小舟餐厅','使用测试银行储蓄卡(0000)支付','¥ 6.05','账单详情 >','我的账单','支付服务','优惠'].join('\n')
+await run(wxScreen)
+assert.match(events.at(-1),/已识别 2 笔.*11\.10.*6\.05.*尚未入账/)
+const dialogs=[]
+end=await start([],dialogs)
+assert.match(dialogs[0],/待核对/)
+assert.equal(dialogs.length,1,'取消核对后应直接打开完整界面')
+const savedCount=()=>fm.fileExists('documents/Hezhang-Local-v1/book.json')?stored().rows.length:0
+assert.equal(savedCount(),0,'关闭核对弹窗不能新增支出')
+await wait('有 2 笔待核对');await a('inbox');await a('openpending')
+await wait('核对微信支付卡片')
+const includes=p.locator('.include'),dateConfirm=p.locator('#lconfirmdate'),addCards=p.locator('[data-act=addlist]')
+assert.equal(await includes.count(),2)
+await includes.first().check();await includes.last().check()
+assert.equal(await p.locator('.include:checked').count(),2)
+assert.match(await p.locator('#ltotal').textContent(),/已选 2 笔.*17\.15/)
+assert.equal(await dateConfirm.isChecked(),false)
+assert.equal(await addCards.isDisabled(),true,'缺少日期确认时禁止入账')
+await dateConfirm.check()
+assert.equal(await addCards.isEnabled(),true)
+await includes.last().uncheck()
+assert.match(await p.locator('#ltotal').textContent(),/已选 1 笔.*11\.10/)
+await includes.last().check()
+assert.equal(await dateConfirm.isChecked(),false,'改选记录后应重新核对日期')
+assert.equal(await addCards.isDisabled(),true)
+assert.equal(savedCount(),0)
+await dateConfirm.check()
+assert.equal(await addCards.isEnabled(),true)
+await addCards.click();await wait('已记 2 笔')
+assert.deepEqual(stored().rows.map(r=>[r.source,r.kind,r.merchant,r.cents,r.funding]),[
+  ['微信','expense','橙云咖啡',1110,'储蓄卡'],['微信','expense','小舟餐厅',605,'储蓄卡']
+])
+await end()
+end=await start()
+await wait('17.15')
+assert.equal(await p.locator('[data-act=inbox]').count(),0)
+await end()
+console.log('WeChat message cards, native cancellation, explicit date confirmation, totals and restart passed.')
+// 定时任务通过实际的 WebView 页面解析，未请求弹出窗口。
+async function checkSchedule(input){
+ headlessRun=true
+ p=await browser.newPage()
+ p.on('pageerror',err=>issues.push(err.message));p.on('request',r=>issues.push(r.url()))
+ p.on('console',m=>{if(m.type()==='error')issues.push(m.text())})
+ const n=events.length
+ await run(input)
+ assert.equal(events.length,n+1)
+ const last=events.at(-1)
+ await p.close();headlessRun=false
+ return last
+}
+mockFiles.clear()
+assert.match(await checkSchedule('预检账单'),/书签/)
+scheduleFolder=true
+assert.match(await checkSchedule('定时导入'),/未开启/)
+const realFolder=fm.listContents
+fm.listContents=dir=>dir===sample?[]:realFolder(dir)
+assert.match(await checkSchedule('预检账单'),/内置 2 笔样例识别成功/)
+assert.equal(mockFiles.size,0)
+fm.listContents=realFolder
+assert.match(await checkSchedule('预检账单'),/预计新增 10 笔/)
+assert.equal(mockFiles.size,0)
+end=await start()
+await a('import');await a('schedule');await p.check('#allowSync')
+await a('saveschedule');await wait('已允许')
+await end()
+assert.equal(stored().scheduleEnabled,true)
+assert.match(await checkSchedule('定时导入'),/新增 10 笔/)
+assert.equal(stored().rows.length,10)
+assert.equal(stored().history[0].mode,'scheduled')
+assert.equal(stored().consumed.length,2)
+assert.match(await checkSchedule('定时导入'),/没有新账单/)
+assert.equal(stored().rows.length,10)
+end=await start()
+await wait('65.85');await a('import');await a('schedule');await wait('没有新账单');await fits()
+await snap('定时导入')
+await p.uncheck('#allowSync');await a('saveschedule');await wait('已关闭定时导入');await end()
+assert.match(await checkSchedule('定时导入'),/未开启/)
+console.log('Schedule dry-run, missing bookmark, enable, import without presentation, rerun and disable passed')
+mockFiles.clear();scheduleFolder=false
+await run(qr+'\n付款方式：零钱')
+await run(alipay+'\n支付方式：花呗')
+await run('微信支付\n账单详情\n校园书店\n-12.00\n支付成功')
+end=await start()
+await wait('有 3 笔待核对');await a('inbox');await wait('已选 2 笔');await fits()
+await snap('集中核对')
+assert.equal(await p.locator('.pickdraft:checked').count(),2)
+await p.locator('.pickdraft').first().uncheck();await wait('已选 1 笔')
+await p.locator('.pickdraft').first().check();await a('commitInbox')
+await wait('已记 2 笔');await wait('有 1 笔待核对')
+assert.equal(stored().rows.length,2);assert.deepEqual(stored().rows.map(r=>r.funding).sort(),['零钱','花呗'].sort())
+await end()
+end=await start();await wait('有 1 笔待核对')
+await a('inbox');await a('openpending');await a('ignore');await a('stats')
+await wait('钱从哪里扣');await p.locator('[data-act=fund][data-val="花呗"]').click()
+assert.equal(await p.locator('.entry').count(),1)
+await a('detail');await wait('集中核对')
+await p.fill('#revisedname','悦来咖啡');await p.fill('#revisedcents','14.50');await p.selectOption('#editfund','信用卡')
+await a('update');await wait('已更新');await a('clear');await wait('28.00')
+await end()
+assert.equal(stored().rows.find(r=>r.merchant==='悦来咖啡').funding,'信用卡')
+const old={v:1,rows:[{id:'single:old',source:'支付宝',date:'2026-10-10 12:00:00',kind:'income',note:'单笔详情',cents:190,category:'其他',merchant:'式'}],history:[]}
+mockFiles.clear();fm.writeString('documents/Hezhang-Local-v1/book.json',JSON.stringify(old))
+end=await start()
+await wait('有一笔旧记录');await a('detail');await wait('旧版可能')
+await p.fill('#revisedname','小区便利店');await p.selectOption('#editkind','expense');await a('update');await wait('已更新')
+assert.equal(stored().rows[0].kind,'expense')
+assert.equal(await p.getByText('有一笔旧记录',{exact:false}).count(),0)
+await end()
+console.log('Batch confirmation, retained checks, method filter, edits and legacy correction passed')
+// Treat markup, JSON separators and JS replacement patterns in merchant names as plain text.
+const merchant='样例 </script><script type="application/json" id="merchant-probe">{}</script> $& $$ $` $\' $1 " \\ \u2028\u2029'
+const special={...old,rows:[{...old.rows[0],merchant}]}
+mockFiles.clear();fm.writeString('documents/Hezhang-Local-v1/book.json',JSON.stringify(special))
+end=await start()
+assert.equal(await p.locator('#merchant-probe').count(),0)
+assert.equal(await p.locator('.entry .grow b').first().textContent(),merchant)
+assert.equal(stored().rows[0].merchant,merchant)
+await end()
+console.log('Preloaded merchant names survived HTML, JSON and replacement text escaping')
+mockFiles.clear()
+p=await browser.newPage()
+p.on('request',r=>issues.push(r.url()))
+for(const choice of [-1,0]){
+ const native={choice,files:['微信示例.xlsx','支付宝示例.csv'].map(n=>path.join(sample,n)),screens:[],failed:0,warned:false}
+ await run('',[],native)
+ assert.equal(native.failed,1,'启动时应尝试加载一次完整界面')
+ assert.equal(native.warned,true,'加载失败后应告知用户再返回备用菜单')
+ assert.match(native.info,/新增 10 笔/)
+ assert.match(native.info,/65\.85/)
+ assert.equal(native.screens.length,2)
+ if(choice===-1)assert.equal(mockFiles.size,0)
+ else{
+   assert.match(native.screens[1],/65\.85/)
+   assert.equal(stored().rows.length,10)
+ }
+}
+await p.close()
+console.log('Fallback menu after WebView load failure, manual XLSX + CSV preview, cancel and commit passed.')
+assert.deepEqual(issues,[])
+console.log('Phone host simulation passed: single text draft + failure handling, native import / ambiguous match, persisted 10, export 10, restart, no network calls.')
+await browser.close()
+})().catch(async err=>{console.error(err);if(p&&!p.isClosed())console.error((await p.locator('body').innerText()).slice(-620));if(browser)await browser.close();process.exitCode=1})

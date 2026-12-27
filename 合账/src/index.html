@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f2f4f9">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#090a0e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+<title>合账 · 微信与支付宝</title>
+<style>/*STYLE*/</style>
+</head>
+<body>
+<main id="page"><h1>合账</h1><p id="starting" role="status">正在读取本机账本…</p></main>
+<nav id="nav" aria-label="主导航"></nav>
+<dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+<div id="toast" role="status" hidden></div>
+<input type="file" id="pick" multiple hidden>
+<input type="file" id="restore" accept=".json,application/json" hidden>
+<script>/*ENV*/
+window.__initial=null/*PRELOAD*/;
+function signalStartupIssue(){
+  const el=document.getElementById('starting')
+  if(el)el.textContent=window.onPhone?'首页未能启动。请点左上角关闭，使用备用菜单继续记账。':'页面未能启动，请重新打开文件。'
+}
+window.addEventListener('error',signalStartupIssue)
+setTimeout(signalStartupIssue,5000)
+</script>
+<script>/*ZIP*/</script>
+<script>/*BILLS*/</script>
+<script>/*APP*/</script>
+</body>
+</html>

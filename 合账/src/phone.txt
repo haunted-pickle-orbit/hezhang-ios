@@ -1,0 +1,270 @@
+// 合账 | Scriptable 离线版。只处理主动提供的文字、账单和专用文件夹书签。
+/*RECEIPT*/
+const scheduleMode=typeof args.shortcutParameter==='string'&&['定时导入','预检账单'].includes(args.shortcutParameter.trim())?args.shortcutParameter.trim():''
+let stage='读取本机账本'
+async function launch(){
+  const fm=FileManager.local()
+  const root=fm.joinPath(fm.documentsDirectory(),'Hezhang-Local-v1')
+  if(!fm.fileExists(root))fm.createDirectory(root,true)
+  const path=n=>fm.joinPath(root,n)
+  const filename=path('book.json'),previous=path('previous.json')
+  const readBook=()=>fm.fileExists(filename)?fm.readString(filename):''
+  const value=args.shortcutParameter
+  const input=Array.isArray(value)&&value.every(v=>typeof v==='string')?value.join('\n'):value
+  if(!fm.fileExists(filename) && fm.fileExists(previous))fm.copy(previous,filename)
+  let initial=readBook()
+  let saved=initial?BookSchema.validate(JSON.parse(initial)):null
+  function persist(data){
+    const a=BookSchema.validate(JSON.parse(data))
+    const tmp=path('save-'+Date.now()+'-'+Math.random().toString(36).slice(2)+'.json')
+    try{
+      fm.writeString(tmp,data)
+      if(fm.readString(tmp)!==data)throw Error('未能保存，请检查本机可用空间。')
+      if(initial!==readBook())throw Error('账本已更新，请关闭合账后重新打开。')
+      if(fm.fileExists(filename)){
+        if(fm.fileExists(previous))fm.remove(previous)
+        fm.move(filename,previous)
+      }
+      try{fm.move(tmp,filename)}
+      catch(err){if(!fm.fileExists(filename)&&fm.fileExists(previous))fm.copy(previous,filename);throw err}
+      initial=data
+      saved=a
+      return a
+    }finally{
+      try{if(fm.fileExists(tmp))fm.remove(tmp)}catch{}
+    }
+  }
+  const page=/*PAGE*/
+  const js=v=>JSON.stringify(v).replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029')
+  const statusFile=path('schedule.json')
+  function folderFiles(name,strict){
+    if(!fm.bookmarkExists(name)){
+      if(strict)throw Error('请用快捷指令的「创建文件书签」动作添加“'+name+'”。')
+      return []
+    }
+    const dir=fm.bookmarkedPath(name)
+    if(!fm.isDirectory(dir))throw Error('文件书签应指向专用文件夹。')
+    const seen=new Set(saved?.consumed||[])
+    const found=[]
+    for(const name of fm.listContents(dir).sort()){
+      if(!/\.(?:xlsx|csv)$/i.test(name)||/^[.~]/.test(name))continue
+      const f=fm.joinPath(dir,name)
+      if(fm.isDirectory(f))continue
+      const modified=fm.modificationDate(f),size=fm.fileSize(f)
+      if(!modified||!Number.isFinite(size)||size<0){
+        if(strict){found.push({bad:true});continue}
+        throw Error('无法读取文件属性，请选用本机文件。')
+      }
+      const stamp=JSON.stringify([name,size,modified.getTime()])
+      if(!seen.has(stamp))found.push({stamp,f})
+    }
+    return found
+  }
+  function packageFile(f,remaining){
+    const size=fm.fileSize(f)
+    if(!Number.isFinite(size)||size<0)throw Error('无法获取大小，请先把账单下载到本机。')
+    if(size*1024>remaining)throw Error('文件过大，请拆分或缩短账单时间。')
+    const body=fm.read(f).toBase64String()
+    const length=body.length/4*3-(body.endsWith('==')?2:body.endsWith('=')?1:0)
+    if(length>remaining)throw Error('文件过大，请分批导入。')
+    return {name:fm.fileName(f,true),body,length}
+  }
+  if(scheduleMode){
+    const dry=scheduleMode==='预检账单'
+    if(!dry&&!saved?.scheduleEnabled){
+      Script.setShortcutOutput('定时导入未开启。请先在合账的导入页设置。')
+      return
+    }
+    const report={added:0,processed:0,failed:0,held:0,updated:0,duplicates:0,skipped:0}
+    let message=''
+    try{
+      const found=folderFiles('合账定时导入',true)
+      let remaining=4*1024*1024
+      const payload=[]
+      for(const item of found){
+        if(item.bad){report.failed++;continue}
+        if(payload.length>=8){report.held++;continue}
+        try{
+          const pack=packageFile(item.f,remaining)
+          remaining-=pack.length
+          payload.push({...pack,key:item.stamp})
+        }catch{report.failed++}
+      }
+      const selfTest=dry&&!found.length
+      if(payload.length||selfTest){
+        const worker=new WebView()
+        await worker.loadHTML(page)
+        // WKWebView 必须能序列化求值的最后一个表达式。异步结果只经 completion 回传文本。
+        const response=await worker.evaluateJavaScript('void Promise.resolve().then(()=>window.runSchedule('+js(saved)+','+js(payload)+','+dry+')).then(x=>{completion(JSON.stringify(x))},()=>{completion("{}")});true',true)
+        const result=JSON.parse(response)
+        if(selfTest&&result.selfTest){
+          Script.setShortcutOutput('预检通过。文件夹可读取，没有新账单。内置 2 笔样例识别成功，未写入账本。')
+          return
+        }
+        if(!result.report)throw Error('读取未完成，请在合账中手动导入。')
+        for(const k of Object.keys(report))report[k]+=result.report[k]
+        if(!dry&&report.processed){
+          if(!result.book)throw Error('未生成完整账本，已停止。')
+          persist(JSON.stringify(result.book))
+        }
+      }
+      const review=report.failed+report.held
+      message=(dry?'预检未写入。':'')+(found.length?((dry?'可处理 ':'已处理 ')+report.processed+' 份，'+(dry?'预计新增 ':'新增 ')+report.added+' 笔，重复 '+report.duplicates+' 笔。'):'没有新账单。')
+      if(report.updated)message+='补全付款方式 '+report.updated+' 笔。'
+      if(review)message+=review+' 份未处理，请在合账核对或分批导入。'
+    }catch(err){
+      message='未导入。'+(/书签|专用文件夹|账本已更新/.test(err.message)?err.message:'请检查快捷指令书签和本机文件，在合账中重试。')
+    }
+    if(!dry){
+      try{fm.writeString(statusFile,JSON.stringify({when:Date.now(),message}))}catch{}
+    }
+    Script.setShortcutOutput(message)
+    return
+  }
+  if(typeof input==='string' && input!=='选择账单' && (input.trim()||config.runsWithSiri)){
+    let msg
+    try{
+      const result=Capture.decide(saved||BookSchema.fresh(),input)
+      const amount=c=>'¥'+(c/100).toFixed(2)
+      if(result.status==='duplicate')msg='相同订单已记录，本次未重复入账。'
+      else if(result.status==='saved'){
+        persist(JSON.stringify(result.book))
+        msg=result.row.source+'支出 '+amount(result.row.cents)+' 已记入合账。'
+      }else{
+        const d=result.draft
+        if(d.cards||d.wxDetail){
+          // 同一张无日期卡片可能代表另一笔付款，保留原始待核对项并提示用户。
+          const signature=item=>JSON.stringify((item.rows||[item]).map(r=>[r.merchant,r.cents,r.date,r.order,r.funding]))
+          const same=fm.listContents(root).filter(x=>/^draft-[a-z0-9-]+\.json$/.test(x)).some(x=>{
+            try{
+              const t=JSON.parse(fm.readString(path(x)))
+              return !(saved?.seen||[]).includes(t.uid)&&x===t.uid+'.json'&&
+                !!d.cards===!!t.cards&&!!d.wxDetail===!!t.wxDetail&&signature(t)===signature(d)
+            }catch{return false}
+          })
+          if(same){
+            Script.setShortcutOutput('相同信息已在「待核对」，没有重复添加。若是同额的另一笔，请打开该笔详情再按。')
+            return
+          }
+        }
+        const dest=path(d.uid+'.json')
+        const data=JSON.stringify(d)
+        fm.writeString(dest,data)
+        if(fm.readString(dest)!==data)throw Error('未能保存草稿，请检查可用空间。')
+        const where='打开合账 →「待核对」'
+        if(d.cards){
+          msg='已识别 '+d.rows.length+' 笔微信付款（'+d.rows.slice(0,5).map(r=>amount(r.cents)).join('、')+
+            (d.rows.length>5?'…':'')+'）。尚未入账。'+where+'确认日期和重复项。'+(d.skipped?'另有不完整的片段未采用。':'')
+        }else if(d.type==='list')msg='已识别 '+d.rows.length+' 笔，尚未入账。'+where+'检查。'
+        else msg='已识别 '+amount(d.cents)+'，尚未入账。'+d.reason+where+'确认。'
+      }
+    }catch(err){msg='未记账。'+err.message}
+    Script.setShortcutOutput(msg)
+    return
+  }
+  const drafts=[]
+  let invalidDrafts=0
+  function reloadDrafts(){
+    drafts.length=0
+    invalidDrafts=0
+    for(const name of fm.listContents(root).filter(x=>/^draft-[a-z0-9-]+\.json$/.test(x))){
+    try{
+      const d=JSON.parse(fm.readString(path(name)))
+      if(d.uid+'.json'!==name||typeof d.uid!=='string'||(d.type==='list'&&!Array.isArray(d.rows)))throw Error()
+      drafts.push(d)
+    }catch{invalidDrafts++}
+    }
+  }
+  reloadDrafts()
+  function storeBook(data){
+    const a=persist(data)
+    const seen=new Set(a.seen||[])
+    for(const t of drafts)if(seen.has(t.uid)){
+      try{if(fm.fileExists(path(t.uid+'.json')))fm.remove(path(t.uid+'.json'))}catch{}
+    }
+    return a
+  }
+  let files=(args.fileURLs||[]).filter(f=>!(/\.scriptable$/i.test(f)))
+  if(input==='选择账单')files=await DocumentPicker.open(['public.data'])
+  let keys=[],fault='',last=null
+  try{if(fm.fileExists(statusFile))last=JSON.parse(fm.readString(statusFile))}catch{}
+  if(!files.length&&input!=='选择账单'&&config.runsInApp){
+    try{
+      const found=folderFiles('合账自动导入',false)
+      if(found.length>8)throw Error('一次最多 8 份。请分批放入导入文件夹。')
+      keys=found.map(x=>x.stamp)
+      files=found.map(x=>x.f)
+    }catch(err){fault='自动导入未执行，请检查文件书签或手动选择文件。'+err.message}
+  }
+  function packFiles(paths){
+    if(paths.length>8)throw Error('一次最多选择 8 个文件。')
+    let budget=16*1024*1024
+    return paths.map(f=>{
+      const pack=packageFile(f,budget)
+      budget-=pack.length
+      return pack
+    })
+  }
+  /*NATIVE*/
+  if(config.runsInApp&&input!=='选择账单'&&(!files.length||keys.length)){
+    await nativeHome()
+    return
+  }
+  await fullBook(files,keys,fault)
+  async function fullBook(paths=[],keys=[],fault=''){
+  const w=new WebView()
+  stage='载入完整界面'
+  let transfer=[]
+  try{transfer=packFiles(paths)}catch(err){fault='请检查文件后重试。'+err.message}
+  // 在 HTML 内自行启动，呈现前不向 WebView 求值。对 HTML 特殊字符和替换串分别转义。
+  const seed=js(js({saved,drafts,last,files:transfer,keys,fault})).replace(/</g,'\\u003c').replace(/>/g,'\\u003e').replace(/&/g,'\\u0026')
+  await w.loadHTML(page.replace('null/*PRELOAD*/',()=> 'JSON.parse('+seed+')'))
+  stage='显示账本'
+  let alive=true,revision=0
+  const shown=w.present(false).then(()=>{alive=false;return null})
+  // 首屏由内嵌脚本生成。等过渡结束再监听保存请求，期间由页面排队。
+  if(typeof Timer!=='undefined')await Promise.race([shown,new Promise(resolve=>Timer.schedule(450,false,()=>resolve(true)))])
+  while(alive){
+    let cmd
+    stage='等待账本操作'
+    try{
+      const text=await Promise.race([shown,w.evaluateJavaScript('window.nextMessage(x=>{completion(JSON.stringify(x))});true',true)])
+      if(text===null||!alive)break
+      cmd=JSON.parse(text)
+    }
+    catch(err){if(!alive)break;throw err}
+    if(!cmd||!alive)break
+    let success=true,result=''
+    try{
+      if(cmd.op==='save'){
+        if(cmd.revision!==revision)throw Error('账本有新记录，请返回明细刷新后再保存。')
+        storeBook(cmd.data)
+      }else if(cmd.op==='refresh'){
+        const data=readBook(),old=js(drafts)
+        if(initial&&!data)throw Error('暂时无法读取本机账本，请稍后重试。')
+        const next=data!==initial&&data?BookSchema.validate(JSON.parse(data)):saved
+        reloadDrafts()
+        if(data!==initial||old!==js(drafts))revision++
+        initial=data
+        saved=next
+        if(cmd.revision!==revision)result=js({saved,drafts,revision})
+      }else if(cmd.op==='export'){
+        await DocumentPicker.exportString(cmd.data.body,cmd.data.name)
+      }else throw Error('未知操作')
+    }catch(err){success=false;result=String(err.message||err)}
+    stage='返回保存结果'
+    if(alive)await w.evaluateJavaScript('window.replyMessage('+Number(cmd.id)+','+success+','+js(result)+');true')
+  }
+  }
+}
+try{await launch()}catch(err){
+  if(scheduleMode)Script.setShortcutOutput('合账任务失败，账本未确认。请在应用内检查。')
+  else {
+  const a=new Alert()
+  a.title='合账识别版 · '+stage
+  a.message=String(err.message||err)
+  a.addAction('关闭')
+  await a.presentAlert()
+  }
+}
+Script.complete()
