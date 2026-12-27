@@ -1,7 +1,7 @@
 const fs=require('node:fs'), path=require('node:path')
 const root=__dirname, out=path.resolve(root,'..'), src=n=>fs.readFileSync(path.join(root,'src',n),'utf8').replace(/\r\n/g,'\n')
 const vendor=n=>fs.readFileSync(path.join(root,'vendor',n),'utf8').replace(/\r\n/g,'\n')
-const shared=['ledger.js','schema.js','receipt.js','quick.js','billlist.js','wxdetail.js','wxcards.js','alicards.js','accounts.js','balances.js','income.js','bankspend.js','afterbalance.js','matching.js','capture.js','photos.js','intake.js']
+const shared=['ledger.js','schema.js','receipt.js','quick.js','billlist.js','wxdetail.js','wxcards.js','alicards.js','accounts.js','balances.js','income.js','bankspend.js','afterbalance.js','matching.js','finance.js','movements.js','capture.js','photos.js','intake.js']
 const bundle=files=>files.map(src).join('\n;\n')
 const notices=vendor('JSZip-LICENSE.md').split(/\r?\n/).slice(0,25).join('\n')+'\n'+vendor('Lucide-LICENSE.txt')+'\n'+vendor('ONNX-LICENSE.txt')+'\n'+vendor('SHA-LICENSE.txt')
 const page=(phone=false)=>src('index.html').replace('</body>',()=> '<!--\n'+notices.replaceAll('--','—')+'\n-->\n</body>').replace('/*STYLE*/',()=>src('style.css')+'\n'+src('glass.css'))
@@ -12,7 +12,7 @@ const page=(phone=false)=>src('index.html').replace('</body>',()=> '<!--\n'+noti
 const ui=page(),mobile=page(true)
 if((ui.match(/<\/script>/g)||[]).length!==4)throw Error('inline script contains closing tag')
 const phone=src('phone.txt').replace('/*PAGE*/',()=>JSON.stringify(mobile).replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029'))
- .replace('/*RECEIPT*/',()=>bundle([...shared,'inbox.js','reconcile.js'])+'\n;')
+ .replace('/*RECEIPT*/',()=>';((window,self,module,process,define)=>{\n'+vendor('sha256.min.js')+'\n})(globalThis,globalThis);\n'+bundle([...shared,'inbox.js','reconcile.js'])+'\n;')
  .replace('/*NATIVE*/',()=>src('native.js'))
 const packageFile={name:'合账识别版',icon:{color:'green',glyph:'wallet'},always_run_in_app:false,share_sheet_inputs:['file-url'],script:phone}
 fs.writeFileSync(path.join(out,'合账.html'),ui)

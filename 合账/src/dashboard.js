@@ -78,15 +78,20 @@ function render(){
   if(animate&&window.matchMedia('(prefers-reduced-motion:no-preference)').matches&&main.animate)
     main.animate([{opacity:.75,transform:'translateY(5px)'},{opacity:1,transform:'none'}],{duration:200,easing:'ease-out'})
 }
+function periodReport(){
+  if(month===nowMonth()||demo&&month==='2026-12')return Accounts.report(book,demo?new Date(2026,11,31,23,59,59):new Date())
+  if(month>nowMonth())return {list:[],missing:[],sum:0,unknown:0,uncertain:0}
+  return Accounts.report(book,new Date(+month.slice(0,4),Number(month.slice(5)),0,23,59,59),true)
+}
 function accountLines(report,rows,period){
   const current=new Map(report.list.map(r=>[r.funding,r]))
   const spent=new Map(Accounts.summary(rows).filter(g=>g.expense||g.refund).map(g=>[g.funding,g.expense-g.refund]))
-  const keys=[...new Set([...Accounts.common,...current.keys(),...spent.keys()])].filter(f=>current.has(f)||spent.has(f))
+  const keys=[...new Set([...Accounts.common,...current.keys(),...spent.keys(),...report.missing])].filter(f=>current.has(f)||spent.has(f)||report.missing.includes(f))
   if(!keys.length)return ''
   const row=f=>{
     const item=current.get(f)
-    const title=accountMark(f)+e(Accounts.label(f))
-    const available=item?cash(item.value):'—'
+    const title=accountMark(f)+e(Accounts.label(f,book))
+    const available=item?(item.uncertain||item.estimated?'≈':'')+cash(item.value):'—'
     const net=spent.get(f)||0
     const value=masked?'••••':net<0?'+'+cash(-net):cash(net)
     return btn(spent.has(f)?'accountNet':'accountDetail','<span>'+title+'</span><b>'+available+'</b><b class="'+(net<0?'pos':'')+'">'+value+'</b>',
@@ -94,24 +99,31 @@ function accountLines(report,rows,period){
   }
   const visible=keys.filter(f=>current.has(f)),other=keys.filter(f=>!current.has(f))
   const extra=visible.length>=4&&other.length?'<details class="extraAccounts"><summary>其他扣款方式 · '+other.length+icon('ChevronRight')+'</summary>'+other.map(row).join('')+'</details>':other.map(row).join('')
-  return '<div class="assetRows"><div class="assetLine assetHead"><span>账户</span><span>当前余额</span><span>'+period+'净支出</span></div>'+visible.map(row).join('')+extra+'</div>'
+  return '<div class="assetRows"><div class="assetLine assetHead"><span>账户</span><span>'+(month===nowMonth()?'当前余额':'月末余额')+'</span><span>'+period+'净支出</span></div>'+visible.map(row).join('')+extra+'</div>'
 }
 function hero(rows,filtered=false){
   const t=totals(rows),period=month===nowMonth()?'本月':Number(month.slice(5))+'月'
   const overview=screen==='list'&&!filtered&&!source
-  const report=overview?Accounts.report(book):null
+  const report=overview?periodReport():null
   const has=!!report?.list.length
-  const title=has?'总收入 · 余额估算':filtered?'筛选后'+(names[kind]||'净支出'):period+'净支出'
-  const value=cash(has?report.sum:filtered&&kind&&kind!=='net'?sum(rows,kind):t.net)
+  const partial=has&&(report.missing.length||report.unknown||report.uncertain||report.list.some(x=>x.estimated))
+  const title=overview?(month===nowMonth()?'总资产':'月末总资产')+(partial?' · 部分估算':has?' · 估算':''):
+    filtered?'筛选后'+(names[kind]||'净支出'):period+'净支出'
+  const value=overview&&!has?'—':cash(has?report.sum:filtered&&kind&&kind!=='net'?sum(rows,kind):t.net)
   const display=value.replace(/(-?¥)/,'<span>$1</span>').replace(/(\.\d\d)$/,'<em>$1</em>')
   const zone=(text,n)=>'<div><span>'+text+'</span><b>'+cash(n)+'</b></div>'
   const size=value.length>13?' tiny':value.length>9?' long':''
-  const extra=!overview?zone('收入',t.income)+zone('结余',t.balance):has?zone(period+'净支出',t.net)+zone(period+'入账',t.income):
-    (book.rows.length?zone(period+'入账',t.income):'')+btn('photos',albumIcon+'识别余额','link syncLink','balances')
+  const extra=!overview?zone('收入',t.income)+zone('结余',t.balance):
+    zone(period+'收入',t.income)+zone(period+(t.refund?'净支出':'支出'),t.net)+zone(period+'结余',t.balance)
+  const wallet=btn('accounts',icon('Wallet')+'账户','openWallet')
+  const info=overview&&!has?(month===nowMonth()?btn('photos',albumIcon+'识别余额','link syncLink','balances'):'没有可用的月末余额快照'):
+    partial?(report.missing.length?'缺少 '+report.missing.length+' 个账户的余额，仅合计已知账户':'部分账户或时间未确认'):''
+
   return '<section class="summary"><div class="snapshot">'+folds+'<div class="cap">'+title+ibtn('mask',masked?'EyeOff':'Eye',masked?'显示金额':'隐藏金额')+
     '<span class="grow"></span>'+(demo?btn('exit','退出演示','tag'):'')+
-    (month!==nowMonth()?btn('thismonth','回到本月','todayLink'):'')+'</div>'+
-    '<div class="total'+size+'">'+display+'</div><div class="twocol">'+extra+btn('accounts',icon('Wallet')+'账户','openWallet')+'</div></div>'+
+    (month!==nowMonth()?btn('thismonth','回到本月','todayLink'):'')+(overview?wallet:'')+'</div>'+
+    '<div class="total'+size+'">'+display+'</div><div class="twocol'+(overview?' periods':'')+'">'+extra+(overview?'':wallet)+'</div>'+
+    (info?'<div class="assetNote">'+info+'</div>':'')+'</div>'+
     (overview?accountLines(report,rows,period):'')+(screen==='stats'?trend(rows):'')+'</section>'
 }
 function trend(rows){

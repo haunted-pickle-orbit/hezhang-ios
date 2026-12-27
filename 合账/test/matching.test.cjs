@@ -20,7 +20,8 @@ function both(a,b,state) {
 test('单号支持账本编码与草稿字段，优先于商户、时间和付款方式',()=>{
   const old = row({id:'wx:t:TEST%2F%2B01',funding:'零钱'})
   const draft = row({order:'TEST/+01',merchant:'其他名称',date:'2026-04-06 00:00:00',funding:'工商银行'})
-  both(old,draft,'duplicate')
+  both(old,draft,'conflict')
+  both(old,{...draft,funding:'零钱'},'duplicate')
   both(old,{...draft,cents:1235},'conflict')
   both(old,{...draft,kind:'income'},'conflict')
   both(old,row({order:'TEST/+02'}),'new')

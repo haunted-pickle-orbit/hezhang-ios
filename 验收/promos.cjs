@@ -91,7 +91,7 @@ async function recognizedText(){
     assert.deepEqual([r.source,r.kind,r.date,r.cents,r.funding],['支付宝','expense',item.date,item.cents,item.funding])
     assert.notEqual(r.category,'人情')
   }
-  assert.equal(await p.locator('.total').innerText(),'¥36.90')
+  assert.equal(await p.locator('.periods b').nth(1).innerText(),'¥36.90')
   // 同一张合成图复读一次，确保测试中的活动文字确实进入了识别结果。
   const ocr=(await recognizedText()).replace(/\s/g,'')
   assert.match(ocr,/领本周到店支付红包/)

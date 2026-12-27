@@ -69,6 +69,13 @@ header .icon svg,.filters .icon svg{width:21px;height:21px}
 .twocol{align-items:center;gap:clamp(12px,6vw,33px)}
 .twocol div{display:grid;min-width:0;gap:4px;color:var(--muted);font-size:12.5px}
 .twocol b{font-size:17px;font-weight:600;letter-spacing:-.25px;color:var(--ink);overflow-wrap:anywhere}
+.twocol.periods{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.periods>div:last-child{text-align:right}.periods>div:nth-child(2){text-align:center}
+.assetNote{color:var(--muted);font-size:12px;margin-top:10px}
+.assetNote .link{display:inline-flex;gap:5px;align-items:center;padding:6px 0}
+.cap .openWallet{background:#ffffffbd;min-height:35px;box-shadow:0 2px 7px #3273c40b}
+.cap .todayLink{margin-right:6px}
+@media(max-width:355px){.cap .todayLink{display:none}.cap{font-size:12px}.periods b{font-size:13px}}
 .twocol .link{display:flex;align-items:center;gap:5px;font-size:14px;white-space:nowrap}
 .syncLink svg{width:17px;height:17px}
 .openWallet{display:inline-flex;align-self:center;flex:none;align-items:center;justify-content:center;gap:5px;font-size:14px;font-weight:600;background:var(--soft);border-radius:22px;min-height:39px;margin-left:auto;padding:0 13px;color:var(--brand)}

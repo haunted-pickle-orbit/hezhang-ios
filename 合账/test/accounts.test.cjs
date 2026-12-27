@@ -1,6 +1,6 @@
 const {test}=require('node:test')
 const assert=require('node:assert/strict')
-for(const name of ['ledger','schema','accounts','balances','receipt','quick','wxdetail','wxcards','alicards','income','bankspend','afterbalance','billlist','matching','capture','photos','intake'])
+for(const name of ['ledger','schema','accounts','balances','receipt','quick','wxdetail','wxcards','alicards','income','bankspend','afterbalance','billlist','matching','finance','movements','capture','photos','intake'])
   require('../src/'+name+'.js')
 
 const now=new Date(2026,2,3,21,30,45)
@@ -57,7 +57,7 @@ test('微信与支付宝按实际扣款银行合并，确认退款返还至原�
   assert.equal(values(book).农业银行,47461)
   const rows=photo(back)
   assert.equal(rows[0].kind,'refund')
-  assert.equal(Intake.check(book,rows,now).get(rows[0]).auto,false)
+  assert.equal(Intake.check(book,rows,now).get(rows[0]).auto,true)
   const next=Intake.batch(book,rows,'相册截图',now)
   assert.deepEqual(Accounts.summary(next.rows),[{funding:'农业银行',income:0,expense:2539,refund:305,n:3}])
   assert.equal(values(next).农业银行,47766)

@@ -1,6 +1,6 @@
 const {test}=require('node:test')
 const assert=require('node:assert/strict')
-for(const f of ['ledger','schema','receipt','quick','billlist','wxdetail','wxcards','alicards','accounts','balances','income','bankspend','matching','capture','reconcile'])require('../src/'+f+'.js')
+for(const f of ['ledger','schema','receipt','quick','billlist','wxdetail','wxcards','alicards','accounts','balances','income','bankspend','matching','finance','movements','capture','reconcile'])require('../src/'+f+'.js')
 const day='2026-12-27'
 const date=day+' 12:10:00'
 const base={id:'wx:t:20012345',date,merchant:'海风食堂',source:'微信',category:'餐饮',kind:'expense',cents:1350,note:''}
@@ -123,11 +123,11 @@ test('手工、相册与集中核对的记录均参加交叉查重，疑似重�
 test('支付文字仅保留明确的分类，不保存支付方式的卡片标识',()=>{
  const payment='微信支付\n支付成功\n收款方：海风食堂\n￥13.50\n付款方式\n示例银行储蓄卡(1234)'
  const x=Capture.decide({...blank,quickLimit:5000},payment,new Date(2026,11,27,12,0))
- assert.equal(x.status,'saved')
- assert.equal(x.row.funding,'储蓄卡')
- assert(!JSON.stringify(x.book).includes('示例银行'))
- assert(!JSON.stringify({...x.row,id:''}).includes('1234'))
- assert.equal(x.row.merchant,'海风食堂')
+ assert.equal(x.status,'pending')
+ assert.match(x.draft.reason,/扣款账户/)
+ assert.equal(x.draft.funding,'储蓄卡')
+ assert.doesNotMatch(JSON.stringify(x.draft),/示例银行|1234/)
+ assert.equal(x.draft.merchant,'海风食堂')
  assert.throws(()=>BookSchema.validate({...blank,rows:[{...base,funding:'示例银行(1234)'}]}))
 })
 

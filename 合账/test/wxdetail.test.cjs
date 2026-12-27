@@ -1,11 +1,11 @@
 const {test}=require('node:test')
 const assert=require('node:assert/strict')
-for(const f of ['ledger','schema','receipt','billlist','quick','wxdetail','wxcards','alicards','accounts','balances','income','bankspend','matching','capture'])require('../src/'+f+'.js')
+for(const f of ['ledger','schema','receipt','billlist','quick','wxdetail','wxcards','alicards','accounts','balances','income','bankspend','matching','finance','movements','capture'])require('../src/'+f+'.js')
 const now=new Date(2026,2,8,13,20,0),book={...BookSchema.fresh(),quickLimit:5000}
 const order='4200000000202603080000000001'
 const barcode='3200000000000000000000000000'
 const fields=[['当前状态','支付成功'],['支付时间','2026年3月8日 12:34:56'],['商品','样例餐厅粥铺'],['商户全称','虚构大学'],
-  ['收单机构','示例商业银行'],['支付方式','示例银行储蓄卡(9876)'],['交易单号',order],['商户单号','可在支持的商户扫码退款']]
+  ['收单机构','示例商业银行'],['支付方式','农业银行储蓄卡(9876)'],['交易单号',order],['商户单号','可在支持的商户扫码退款']]
 const header='18:00 5G\n全部账单\n账单详情\n样例餐厅粥铺\n-4.00\n'
 const footer='\n'+barcode+'\n账单服务\n对订单有疑惑 发起群收款\n在此商户的交易 申请电子凭证\n本服务由财付通提供'
 const text=header+fields.map(x=>x.join(' ')).join('\n')+footer
@@ -20,7 +20,7 @@ test('微信详情绕开列表的长号拦截，按商品识别食堂商户与�
    assert.equal(r.merchant,'样例餐厅粥铺')
    assert.equal(r.category,'餐饮')
    assert.equal(r.date,'2026-03-08 12:34:56')
-   assert.equal(r.funding,'储蓄卡')
+   assert.equal(r.funding,'农业银行储蓄卡')
    assert.equal(r.id,'wx:t:'+order)
    assert.doesNotMatch(JSON.stringify(x),/扫码退款|9876|示例银行|32000000000000/)
  }
@@ -31,8 +31,8 @@ test('微信识别列顺序与标签值分行，零钱、信用卡识别；不�
  assert.equal(x.status,'saved')
  assert.equal(x.row.merchant,'样例餐厅粥铺')
  assert.equal(x.row.id,'wx:t:'+order)
- for(const funding of ['零钱','零钱通','信用卡']){
-   assert.equal(decide(text.replace('示例银行储蓄卡(9876)',funding)).row.funding,funding)
+ for(const funding of ['零钱','零钱通','工商银行信用卡']){
+   assert.equal(decide(text.replace('农业银行储蓄卡(9876)',funding)).row.funding,funding)
  }
 })
 test('收单行与付款行不同时只认支付方式对应的银行，列错位时不猜',()=>{

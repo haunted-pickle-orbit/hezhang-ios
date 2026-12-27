@@ -1,6 +1,6 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-for (const f of ['ledger', 'schema', 'receipt', 'billlist', 'quick', 'wxdetail', 'wxcards', 'alicards','accounts','balances','income','bankspend','afterbalance','matching','capture', 'photos'])
+for (const f of ['ledger', 'schema', 'receipt', 'billlist', 'quick', 'wxdetail', 'wxcards', 'alicards','accounts','balances','income','bankspend','afterbalance','matching','finance','movements','capture', 'photos'])
   require('../src/' + f + '.js')
 const now = new Date(2026, 0, 3, 17, 35, 42)
 const parse = s => PhotoBatch.parse(s, now)
@@ -110,7 +110,7 @@ test('选中的照片记录与账单按订单查重，退款与缺单号用独�
   assert.equal(wx.category, '学习')
   assert.equal(card.funding, '招商银行储蓄卡')
   assert.match(card.note, /仅日期/)
-  assert.doesNotMatch(JSON.stringify(card), /不保留|9999|needsDate|order/)
+  assert.doesNotMatch(JSON.stringify(card), /不保留|9999|needsDate|"order":/)
   assert.equal(Capture.index([wx]).find(card), wx)
   const rows = [wx, alipay, card, refund]
   assert.ok(rows.every(r => r.batch === 'batch' && r.via === 'list'))

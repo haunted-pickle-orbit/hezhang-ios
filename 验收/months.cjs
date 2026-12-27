@@ -54,13 +54,17 @@ async function run(browser, width, colorScheme) {
     )].join('\n'))
     assert.doesNotMatch(exposed, /[¥￥]|\b\d+\.\d{2}\b/, '可见文本或辅助功能标签泄漏了金额')
   }
-  async function checkMonth(value, days, total, count) {
+  async function checkMonth(value, days, total, count, assets = '—') {
     const [y, m] = value.split('-')
     assert.equal((await header.locator('.period').innerText()).replace(/\s/g, ''), y + '年' + Number(m) + '月')
     const stats = (await main.getAttribute('data-view')) === 'stats'
     assert.equal(await main.locator('.pulse button').count(), stats ? days : 0)
     if (total === null) await noMoney(main)
-    else assert.equal(await main.locator('.total').innerText(), '¥' + total)
+    else if (!stats && await main.locator('.filters .chip.on').getAttribute('data-val') === '') {
+      // 总资产取决于快照和后续交易。期间支出单独显示，空月份保留零值。
+      assert.equal(await main.locator('.total').innerText(), assets)
+      assert.equal(await main.locator('.periods > div').filter({hasText:'支出'}).locator('b').innerText(), '¥' + total)
+    } else assert.equal(await main.locator('.total').innerText(), '¥' + total)
     if (count !== undefined) assert.equal(await main.locator('.entry').count(), count)
     for (const key of ['prevmonth', 'month', 'nextmonth']) {
       const box = await action(header, key).boundingBox()
@@ -105,7 +109,7 @@ async function run(browser, width, colorScheme) {
     await checkPanel(2024)
     assert.equal(await monthButton('2024-02').getAttribute('aria-pressed'), 'true')
     assert.match(await monthButton('2024-04').getAttribute('aria-label'), /0\s*笔/)
-    if (width === 430 && colorScheme === 'light')
+    if (width === 430 && colorScheme === 'light' && !process.env.HEZHANG_NO_CAPTURE)
       await p.screenshot({ animations: 'disabled', path: path.join(__dirname, '月份选择.png') })
     await choose('2024-04')
     await checkMonth('2024-04', 30, '0.00', 0)
@@ -153,7 +157,12 @@ async function run(browser, width, colorScheme) {
     await action(main, 'mask').tap()
     await checkMonth('2024-03', 31, '6.29', 1)
     await filter('')
-    await action(main, 'thismonth').tap()
+    // 320px 下汇总区的快捷入口收起，月份面板仍可直接回到本月。
+    if (width === 320) {
+      await turn('month')
+      await action(sheet, 'thismonth').tap()
+      await sheet.waitFor({ state: 'hidden' })
+    } else await action(main, 'thismonth').tap()
     await checkMonth('2026-12', 31, '23.19', 1)
     // 真实触屏事件验证金额区可换月，日支出图滑动只查看单日数据。
     const touch=await p.context().newCDPSession(p)
@@ -181,6 +190,25 @@ async function run(browser, width, colorScheme) {
     await turn('prevmonth')
     await checkMonth('2026-12',31,'23.19',1)
     await touch.detach()
+    // 2 月中旬已有两笔快照，月末只扣之后的流水。1 日的支出仍计入全月支出。
+    const balances = ['零钱', '余额'].map((funding, i) => ({
+      funding, cents: [40000, 30000][i], date: '2024-02-15 10:00:00', timePrecision: 'second'
+    }))
+    assert.ok(await p.evaluate(book => window.startBook(book), { v:1, rows, history:[], balances }))
+    await checkMonth('2026-12',31,'23.19',1,'¥512.47')
+    await turn('month')
+    await year.selectOption('2024')
+    await choose('2024-02')
+    await checkMonth('2024-02',29,'47.91',3,'¥660.59')
+    await turn('prevmonth')
+    await checkMonth('2024-01',31,'31.17',2)
+    await turn('nextmonth')
+    await turn('nextmonth')
+    await checkMonth('2024-03',31,'6.29',1,'¥654.30')
+    await turn('nextmonth')
+    await checkMonth('2024-04',30,'0.00',0,'¥654.30')
+    await action(main, 'mask').tap()
+    await noMoney(main)
     assert.deepEqual(errors, [])
     console.log(width + 'px ' + colorScheme + ' 月份选择、跨年、闰年二月、平台筛选、隐私遮罩和回到本月通过')
   } finally {

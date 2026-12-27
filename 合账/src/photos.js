@@ -80,7 +80,7 @@
     let draft
     try {
       // Receipt 对无日期的即时付款默认取当前时间。相册入口只允许用日历日期占位。
-      const originalCards = BankSpend.parse(s, now) || IncomeCapture.parse(s, now) || AliCards.parse(s, base)
+      const originalCards = Movements.parse(input,base) || BankSpend.parse(s, now) || IncomeCapture.parse(s, now) || AliCards.parse(s, base)
       draft = originalCards || Capture.recognize(input, base).draft
     } catch (err) {
       const message = String(err.message || '')
@@ -90,7 +90,7 @@
       throw Error(invalid)
     }
     const list = draft.type === 'list'
-    if (!list && !/账单|凭证|支付|付款|收款|交易|实付|实收|退款|转账|财付通|商户名称|商户全称/.test(input))
+    if (!list && !/账单|凭证|支付|付款|收款|交易|实付|实收|退款|转账|充值|提现|转入|转出|财付通|商户名称|商户全称/.test(input))
       throw Error(invalid)
     // 微信详情有时只有顶部店名，缺少「商品」「商户全称」。仅在同笔同金额时采用单笔解析的店名。
     if (draft.wxDetail && !draft.merchant) {
@@ -142,7 +142,10 @@
 
   // 不保存图像、识别原文或卡号。仅带出影响是否可以免核对的证据。
   function evidence(draft, r, input) {
-    if(draft.incomeCards||draft.bankCards)return {timePrecision:r.timePrecision||'unknown',confident:!!r.confident&&!!r.funding}
+    if(Finance.isMove(r))return {type:r.type,fromAccount:r.fromAccount,toAccount:r.toAccount,feeCents:r.feeCents,
+      timePrecision:r.timePrecision,confident:r.confident,reason:r.reason}
+    const detail=draft.type!=='list'||draft.rows.length===1&&!draft.skipped?Finance.evidence(input,r):{}
+    if(draft.incomeCards||draft.bankCards)return {...detail,timePrecision:r.timePrecision||'unknown',confident:!!r.confident&&!!r.funding}
     const time = (r.date || '').slice(11)
     const hasSeconds = time && input.includes(time)
     const timePrecision = r.needsDate ? 'unknown' : time === '00:00:00' && !hasSeconds ? 'day' :
@@ -162,25 +165,26 @@
       success && (paid || !promo && !paidFields.length) && (signed || paid || /(?:付款金额|支付金额)[:¥]*\d/.test(body) || /付款成功|支付成功/.test(body) && /[¥元]/.test(body))
     const received = list && r.kind === 'income' && !r.unsigned && !!Accounts.cashKey(r.funding) &&
       !/转入|转出|融资|借款|贷款|冲正|赎回|提现|收益预估/.test(r.merchant)
-    return { timePrecision, confident: !!(evidence && !unsafe && (r.kind === 'expense' || received)) }
+    if(r.kind==='refund')return {...detail,timePrecision,confident:!!detail.refundSuccess}
+    return { ...detail,timePrecision, confident: !!(evidence && !unsafe && (r.kind === 'expense' || received)) }
   }
 
   function materialize(row, batch, id, book) {
     const { kind, date, cents, order, funding } = row
-    const source = sourceOf(row.source), merchant = merchantOf(row.merchant)
+    const source = sourceOf(row.source), merchant = row.fileId?row.merchant.trim():merchantOf(row.merchant)
     if (!source || !merchant || !validDate(date) || !Number.isSafeInteger(cents) || cents <= 0 || !kinds.includes(kind))
       throw Error('请核对平台、商户、金额和日期。')
     // 同一原单可多次退款。其他交易与对账文件沿用相同的订单标识。
     const exact = kind !== 'refund' && validOrder(order)
     const key = exact ? (source === '微信' ? 'wx:t:' : source === '银行' ? 'bank:t:' : 'ali:t:') + encodeURIComponent(order) : 'list:' + id
-    return {
+    return Finance.record({
       id: key, batch, via: 'list', source, merchant, kind, cents, date,
       category: kind === 'expense' ? BookSchema.category(book, merchant) : kind === 'income' ? '收入' : Ledger.classify(merchant),
       note: '相册识别' + (date.endsWith(' 00:00:00') ? ' · 仅日期' : ''),
       ...(['minute','second','day','estimated','unknown'].includes(row.timePrecision) ? {timePrecision:row.timePrecision} : {}),
       ...(typeof row.photoKey==='string' && /^[a-f0-9]{64}-\d{1,4}$/.test(row.photoKey) ? {photoKey:row.photoKey} : {}),
-      ...(Ledger.fundings.includes(funding) ? { funding } : {})
-    }
+      ...(Ledger.fundings.includes(funding)||Finance.custom(funding) ? { funding } : {})
+    },row,'相册截图')
   }
   globalThis.PhotoBatch = Object.freeze({ parse, materialize, evidence })
 })()

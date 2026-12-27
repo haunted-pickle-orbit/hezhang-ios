@@ -1,9 +1,9 @@
 const {test}=require('node:test')
 const assert=require('node:assert/strict')
-for(const f of ['ledger','schema','receipt','billlist','quick','wxdetail','wxcards','alicards','accounts','balances','income','bankspend','matching','capture'])require('../src/'+f+'.js')
+for(const f of ['ledger','schema','receipt','billlist','quick','wxdetail','wxcards','alicards','accounts','balances','income','bankspend','matching','finance','movements','capture'])require('../src/'+f+'.js')
 const now=new Date(2026,11,27,13,10,0)
-const wx='微信支付\n支付成功\n收款方：云杉咖啡\n￥13.50\n完成'
-const ali='支付宝\n付款成功\n实付金额：13.50元\n商户名称：云杉咖啡'
+const wx='微信支付\n支付成功\n收款方：云杉咖啡\n￥13.50\n付款方式 零钱\n完成'
+const ali='支付宝\n付款成功\n实付金额：13.50元\n商户名称：云杉咖啡\n付款方式 余额'
 const multiple='微信支付\n全部账单\n校园食堂 -12.50\n今天 12:10\n城市地铁 -3.00\n昨天 18:20'
 const book={...BookSchema.fresh(),quickLimit:1350}
 const decide=(text,b=book)=>Capture.decide(b,text,now)
@@ -57,7 +57,7 @@ test('列表、快捷指令和对账单交叉查重，缺少时间时按当天�
   assert.equal(idx.find({...near,date:'2026-12-27 00:00:00'}),row)
   assert.equal(idx.find({...near,date:'2026-12-26 00:00:00'}),undefined)
   assert.equal(idx.find({...near,kind:'income'}),undefined)
-  assert.equal(idx.find({...near,source:'支付宝'}),undefined)
+  assert.equal(idx.find({...near,source:'支付宝',channels:['支付宝'],funding:'余额',fromAccount:'余额'}),undefined)
 })
 test('无效的设置和非法日历字段不能覆盖账本',()=>{
   for(const quickLimit of [-1,Infinity,0.01,1000001,'100'])assert.throws(()=>BookSchema.validate({...book,quickLimit}))

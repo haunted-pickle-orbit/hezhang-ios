@@ -27,15 +27,20 @@ async function read(){
     const r=db.transaction('main').objectStore('main').get('book')
     r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(Error('账本读取失败，请关闭其他窗口后重试。'))
   })
-  return val ? validate(val):fresh()
+  return val ? Finance.migrate(val):fresh()
 }
 async function write(a){
-  validate(a)
+  a=Finance.migrate(a)
   if(mode) return post('save',JSON.stringify(a))
   if(!db)throw Error('当前无法保存账本，请换用普通浏览器窗口。')
   await new Promise((resolve,reject)=>{
     const tx=db.transaction('main','readwrite')
-    tx.objectStore('main').put(a,'book')
+    const store=tx.objectStore('main')
+    const prior=store.get('book')
+    prior.onsuccess=()=>{
+      if(prior.result&&!prior.result.modelVersion)store.put(prior.result,'before-v2')
+      store.put(a,'book')
+    }
     tx.oncomplete=()=>resolve()
     tx.onabort=()=>reject(Error('本机存储失败，请检查剩余空间。'))
   })

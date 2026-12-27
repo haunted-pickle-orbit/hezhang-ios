@@ -7,9 +7,9 @@ const icon=k=>ICONS[k], two=x=>String(x).padStart(2,'0')
 function today(){const d=new Date();return d.getFullYear()+'-'+two(d.getMonth()+1)+'-'+two(d.getDate())}
 const nowMonth=()=>today().slice(0,7)
 const label=m=>m.slice(0,4)+'年'+Number(m.slice(5))+'月'
-const names={expense:'支出',income:'收入',refund:'退款',neutral:'不计收支'}
+const names={expense:'支出',income:'收入',refund:'退款',neutral:'不计收支',transfer:'内部转账',recharge:'充值',withdrawal:'提现'}
 const platform=s=>s==='微信'?'微信支付':s
-const sum=(rows,k)=>rows.reduce((n,r)=>r.kind===k?n+r.cents:n,0)
+const sum=(rows,k)=>rows.reduce((n,r)=>r.kind===k||r.type===k?n+r.cents:n,0)
 const totals=rs=>{const expense=sum(rs,'expense'),income=sum(rs,'income'),refund=sum(rs,'refund');return {expense,income,refund,net:expense-refund,balance:income+refund-expense}}
 const months=rows=>[...new Set(rows.map(r=>r.date.slice(0,7)))].sort().reverse()
 const byDate=(x,y)=>y.date.slice(0,10).localeCompare(x.date.slice(0,10))||x.date.localeCompare(y.date)
@@ -38,6 +38,7 @@ async function save(next,msg,s=screen,top=false){
   if(saving)return
   saving=true
   try{
+    next=Finance.migrate(next)
     if(!demo)await write(next)
     book=next;if(!demo)pending=Intake.outstanding(book,allDrafts);go(s,top);toast(msg)
   } finally {saving=false}
@@ -51,11 +52,11 @@ function tile(r){
 }
 function entry(r,idx){
   const pos=r.kind==='income'||r.kind==='refund',neutral=r.kind==='neutral'
-  return btn('detail',tile(r)+'<span class="grow"><b>'+e(r.merchant)+'</b><small>'+platform(r.source)+' · '+(r.note.includes('仅日期')?'仅日期':r.date.slice(11,16))+(r.funding?' · '+e(Accounts.label(r.funding)):'')+(neutral||r.kind==='refund'?' · '+names[r.kind]:'')+(r.via==='quick'?' · 快捷记账':r.via==='list'?' ':r.via==='inbox'?' · 核对':'')+'</small></span><span class="amt '+(pos?'pos':neutral?'muted':'')+'">'+(masked||neutral?'':pos?'+':'-')+cash(r.cents)+'</span>','entry',idx)
+  return btn('detail',tile(r)+'<span class="grow"><b>'+e(r.merchant)+'</b><small>'+platform(r.source)+' · '+(r.note.includes('仅日期')?'仅日期':r.date.slice(11,16))+(r.funding?' · '+e(Accounts.label(r.funding,book)):'')+(neutral||r.kind==='refund'?' · '+names[r.type||r.kind]:'')+(r.via==='quick'?' · 快捷记账':r.via==='list'?' ':r.via==='inbox'?' · 核对':'')+'</small></span><span class="amt '+(pos?'pos':neutral?'muted':'')+'">'+(masked||neutral?'':pos?'+':'-')+cash(r.cents)+'</span>','entry',idx)
 }
 function viewRows(period=''){
-  return book.rows.filter(r=>(!period||r.date.startsWith(period))&&(!source||r.source===source)&&
-    (screen==='stats'||(!fund||(r.funding||unknown)===fund||Accounts.key(r.funding)===fund)&&(!cat||r.category===cat)&&(!kind||r.kind===kind||kind==='net'&&['expense','refund'].includes(r.kind))&&
+  return book.rows.filter(r=>(!period||r.date.startsWith(period))&&(!source||r.source===source||r.channels?.includes(source))&&
+    (screen==='stats'||(!fund||(r.funding||unknown)===fund||Accounts.key(r.funding)===fund||r.toAccount===fund)&&(!cat||r.category===cat)&&(!kind||r.kind===kind||r.type===kind||kind==='net'&&['expense','refund'].includes(r.kind))&&
     (!query||[r.merchant,r.note,r.category,r.source,r.date,r.funding||unknown,masked?'':(r.cents/100).toFixed(2)].join(' ').toLowerCase().includes(query.toLowerCase()))))
 }
 function home(){
@@ -77,7 +78,7 @@ function home(){
   }
   if(isStats)html+=walletStrip()
   if(isStats&&rows.length)return html+stats(rows)
-  if(active)html+=btn('clear',e([query,cat,kind==='net'?'净支出':names[kind],fund&&Accounts.label(fund)].filter(Boolean).join(' · '))+' ×','tag break')
+  if(active)html+=btn('clear',e([query,cat,kind==='net'?'净支出':names[kind],fund&&Accounts.label(fund,book)].filter(Boolean).join(' · '))+' ×','tag break')
   if(!rows.length)return html+emptyMonth()
   const idx=new Map(book.rows.map((r,i)=>[r,i]))
   const daily={}
@@ -191,16 +192,18 @@ function oldMerchantError(r){
 }
 function detail(i){
   const r=book.rows[i]
-  const edit=(!r.batch||['list','inbox'].includes(r.via))&&!masked
+  const edit=!masked
   sheet(r.merchant,(oldMerchantError(r)?'<p class="banner warn">旧版可能把付款方式当成付款方。请对照原单检查商户和收支方向。'+(masked?'请先关闭隐藏金额，再来修改。':'')+'</p>':'')+
-  line('金额',cash(r.cents))+line('平台',platform(r.source))+line('交易时间',r.date)+
-  line('来源',r.via==='quick'?'快捷指令 · 直接入账':r.via==='list'?(r.note.includes('相册')?'相册截图':'账单列表识别'):r.via==='inbox'?r.note.includes('自动入账')?'快捷指令 · 自动入账':'快捷指令 · 集中核对':r.batch?'文件导入':'单笔记录')+(r.note&&r.via!=='quick'&&r.via!=='list'?'<p class="bodycopy" style="margin:12px 0">'+e(r.note)+'</p>':'')+
+  line('金额',cash(r.cents))+line('支付渠道',(r.channels||[r.source]).map(platform).join('、'))+line('交易时间',r.date)+(r.product?line('商品',r.product):'')+(r.refundOf?line('原消费',book.rows.find(t=>t.id===r.refundOf)?.merchant||'已删除'):'')+(r.fundingEvidence?line('账户依据',r.fundingEvidence):'')+
+  line('来源',r.dataSource|| (r.via==='quick'?'快捷指令 · 直接入账':r.via==='list'?(r.note.includes('相册')?'相册截图':'账单列表识别'):r.via==='inbox'?r.note.includes('自动入账')?'快捷指令 · 自动入账':'快捷指令 · 集中核对':r.batch?'文件导入':'单笔记录'))+(r.note&&r.via!=='quick'&&r.via!=='list'?'<p class="bodycopy" style="margin:12px 0">'+e(r.note)+'</p>':'')+
   (edit?'<label>商户或用途<input id="revisedname" maxlength="100" value="'+e(r.merchant)+'"></label><label>金额（元）<input inputmode="decimal" id="revisedcents" maxlength="13" value="'+(r.cents/100).toFixed(2)+'"></label>':'')+
-  '<label>收支类型<select id="editkind">'+opts(Object.entries(names),r.kind)+'</select></label>'+
+  '<label>收支类型<select id="editkind">'+opts(Object.entries(names),r.type||r.kind)+'</select></label>'+
   '<label>分类<select id="editcat">'+opts(same(categories),r.category)+'</select></label>'+
-  fundingField('editfund',r.funding)+
+  (edit?'<label>时间<input type="datetime-local" step="1" id="editTime" value="'+e(r.date.replace(' ','T'))+'"></label>':'')+
+  routingFields('editfund',r)+
   (r.merchant==='未知商户'?'':'<label class="previewcheck"><input id="remember" type="checkbox" '+((book.merchants||[]).some(m=>m.name===r.merchant)?'checked':'')+'>以后同名商户的支出也用这个分类</label>')+
   '<div id="editerr"></div><div class="actions">'+btn('delete','删除','secondary danger',i)+btn('update','保存','primary',i)+'</div>')
+  watchType('editkind','editfund')
 }
 function filterBox(search){
   sheet((search?'搜索':'筛选')+(month===nowMonth()?'本月':label(month))+'明细','<label>商户、备注、日期或金额<input id="needle" maxlength="80" type="search" placeholder="例如 食堂" value="'+e(query)+'"></label>'+
@@ -215,27 +218,36 @@ function draft(d={},pendingID=''){
   rawDraft={...d,pendingID}
   const date=d.date||today()+' '+new Date().toTimeString().slice(0,8)
   sheet(d.cents?'核对单笔详情':'手动补一笔',(d.cents?'<p class="banner">'+e(d.reason||'请核对金额、收支方向和交易时间。')+' 未识别到时间时默认使用当前时间。</p>':'')+
-  '<div class="compact"><label>平台<select id="dsrc">'+opts([['','请选择'],...same(sourceList)],d.source||source)+'</select></label><label>类型<select id="dkind">'+opts(Object.entries(names),d.kind||'expense')+'</select></label></div>'+
+  '<div class="compact"><label>平台<select id="dsrc">'+opts([['','请选择'],...same(sourceList)],d.source||source)+'</select></label><label>类型<select id="dkind">'+opts(Object.entries(names),d.type||d.kind||'expense')+'</select></label></div>'+
   '<label>金额（元）<input id="dcents" inputmode="decimal" maxlength="13" placeholder="0.00" value="'+(d.cents?(d.cents/100).toFixed(2):'')+'"></label><label>商户或用途<input id="dname" maxlength="100" value="'+e(d.merchant)+'"></label>'+
   '<label>时间<input type="datetime-local" step="1" id="dtime" value="'+e(date.replace(' ','T'))+'"></label>'+
-  fundingField('dfund',d.funding)+'<label>分类<select id="dcat">'+opts([['','自动判断'],...same(categories)],'')+'</select></label><div id="dwarning"></div>'+
+  routingFields('dfund',d)+'<label>分类<select id="dcat">'+opts([['','自动判断'],...same(categories)],'')+'</select></label><div id="dwarning"></div>'+
   '<div class="actions">'+(pendingID?btn('ignore','忽略这笔','secondary',pendingID):'')+btn('submit','保存这笔','primary')+'</div>')
+  watchType('dkind','dfund')
 }
 async function saveDraft(force){
   const s=by('dsrc').value,v=by('dcents').value.trim(),m=by('dname').value.trim(),k=by('dkind').value
   let d=by('dtime').value.replace('T',' ')
   if(d.length===16)d+=':00'
   const bad=t=>by('dwarning').innerHTML='<p class="banner warn">'+t+'</p>'
-  if(!sourceList.includes(s)||!m||!/^\d{1,10}(\.\d{1,2})?$/.test(v)||!Number(v)||d.length!==19)return bad('请选择平台，填写有效的时间、金额和商户。')
-  const r={id:'single:'+uid(),merchant:m,funding:by('dfund').value,cents:Math.round(Number(v)*100),category:by('dcat').value||(k==='income'?'收入':k==='expense'?BookSchema.category(book,m):classify(m)),source:s,date:d,kind:k,note:rawDraft.cents?'单笔详情':'手动添加'}
+  if(!sourceList.includes(s)||!m&&!Finance.isMove({type:k})||!/^\d{1,10}(\.\d{1,2})?$/.test(v)||!Number(v)||d.length!==19)return bad('请选择平台，填写有效的时间、金额和商户。')
+  let route
+  try{route=readRoute('dfund',k)}catch(err){return bad(e(err.message))}
+  if(rawDraft.pendingID&&Finance.missing(route))return bad(e(Finance.missing(route)))
+  const r={id:'single:'+uid(),merchant:m||names[k],cents:Math.round(Number(v)*100),category:by('dcat').value||(k==='income'?'收入':k==='expense'?BookSchema.category(book,m):classify(m)),source:s,date:d,...route,note:rawDraft.cents?'单笔详情':'手动添加'}
   if(rawDraft.order&&k!=='refund'&&(!rawDraft.source||s===rawDraft.source))r.id=(s==='微信'?'wx':s==='银行'?'bank':'ali')+':t:'+encodeURIComponent(rawDraft.order)
+  if(s===rawDraft.source){for(const key of ['product','orderHash','refundOf','originalHash','refundHash','ocrConfidence'])if(rawDraft[key])r[key]=rawDraft[key]}
+  delete r.feeCents
+  r.timePrecision=d===rawDraft.date&&rawDraft.timePrecision||'second'
+  r.dataSource=rawDraft.pendingID?'快捷指令':'手动'
   if(book.rows.some(t=>t.id===r.id))return bad('相同订单号已在账本中，无需再记。')
-  const existing=Capture.index(book.rows).find(r)
+  const hit=Matching.index(book.rows).match(r),existing=hit.hit
+  if(hit.state==='conflict'||hit.state==='duplicate'&&r.orderHash)return bad(e(hit.reason))
   if(!force&&existing){
     bad('可能已记过。账本中有 '+e(existing.merchant)+' '+e(existing.date)+' '+cash(existing.cents)+'，请核对。')
     by('dwarning').innerHTML+=btn('force','仍要保存为另一笔','link');return
   }
-  const next={...book,rows:[...book.rows,r]}
+  const next={...book,rows:applyFee([...book.rows,r],r,route.feeCents)}
   if(rawDraft.pendingID)next.seen=[...(book.seen||[]),rawDraft.pendingID]
   const old=pending
   pending=pending.filter(t=>t.uid!==rawDraft.pendingID)
@@ -251,9 +263,19 @@ async function prepare(files){
   const requests=[]
   for(const file of files){
     const {rows:cells,sourceHint}=await BillFiles.read(file)
-    requests.push(Ledger.parse(cells,sourceHint))
+    requests.push(Ledger.parse(cells,sourceHint,true))
   }
   if(!panel.open)return
+  if(book.smartCapture!==false){
+    // 主动选择表格与相册走同一条入账路径。无单号的行保留文件序号。
+    const rows=requests.flatMap((p,pic)=>p.records.map(raw=>{
+      const item=Finance.scrub(raw)
+      return {...item,pic,fileId:item.id,dataSource:'对账文件',needsDate:false}
+    }))
+    const count=requests.reduce((n,p)=>n+p.invalid+p.skipped,0)
+    albumSession={files:[],fileCount:requests.length,fromFile:true,rows,bad:[],balances:[],skipped:count}
+    return routePhotos(albumSession)
+  }
   const plan=Reconcile.plan(book,requests)
   const {rows,fuzzy,pairs,summaries,invalid,skipped,duplicates,funds,conflicts}=plan
   staged=plan
@@ -266,7 +288,7 @@ async function prepare(files){
     (skipped||invalid?'<p class="banner warn">'+(skipped?'已跳过未完成或零元交易。':'')+(invalid?'无法识别的行请与原文件核对。':'')+'</p>':'')+
     (fuzzy.length?'<p class="banner warn">以下 '+fuzzy.length+' 笔与已有记录金额相同且时间接近，默认不导入。确认属于另一笔再勾选。上方金额会随选择更新。</p>'+fuzzy.map((r,i)=>{const t=pairs[i];return '<label class="previewcheck"><input class="fuzzy" type="checkbox" value="'+i+'"><span>'+e(r.date)+' '+e(r.merchant)+' '+money(r.cents)+'<br><small>账本已有　'+e(t.merchant)+' · '+e(t.date)+'</small></span></label>'}).join(''):'')+
     (rows.length?'<p class="banner">'+e(rows.map(r=>r.date.slice(0,10)).sort()[0])+' 至 '+e(rows.map(r=>r.date.slice(0,10)).sort().pop())+' · 退款抵减支出，不计收支的记录保留在明细中。</p>':'')+
-    '<div class="actions">'+btn('close','取消','secondary')+(rows.length||fuzzy.length||funds.size?btn('commit',!rows.length&&!fuzzy.length?'补全付款方式':'确认导入','primary'):btn('close','没有新账单','primary'))+'</div>')
+    '<div class="actions">'+btn('close','取消','secondary')+(rows.length||fuzzy.length||plan.enhancements.size?btn('commit',!rows.length&&!fuzzy.length?'补全交易信息':'确认导入','primary'):btn('close','没有新账单','primary'))+'</div>')
   for(const check of panel.querySelectorAll('.fuzzy'))check.onchange=()=>{
     const selected=chosenImport(),ts=totals(selected)
     by('importcount').innerHTML=line('新增',selected.length+' 笔')
@@ -278,7 +300,7 @@ function chosenImport(){
 }
 async function commit(){
   const incoming=chosenImport()
-  if(!incoming.length&&!staged.funds.size){
+  if(!incoming.length&&!staged.enhancements.size){
     panel.close();return
   }
   const next=Reconcile.apply(book,staged,incoming,uid(),today())
@@ -291,7 +313,7 @@ function options(){
   const smart=demo?'':'<label class="switchline"><span><b>智能入账</b><small>明确的收支自动记，余额单独更新</small></span><input type="checkbox" role="switch" id="smartCapture" '+(book.smartCapture===false?'':'checked')+'></label>'
   sheet('设置',smart+menu('quick','Phone','操作按钮记账')+
     (demo?menu('exit','LogOut','退出演示'):menu('backup','Download','导出备份')+menu('recover','FileUp','恢复备份')+menu('csv','Table2','导出 CSV')+menu('demo','List','演示账本'))+
-    '<small class="version">合账 0.9.0</small>')
+    '<small class="version">合账 1.0.0</small>')
   if(!demo)by('smartCapture').onchange=ev=>{
     const on=ev.target.checked
     save({...book,smartCapture:on},on?'已开启智能入账':'新账将先核对，重复记录仍会跳过').catch(error)
@@ -299,7 +321,7 @@ function options(){
 }
 function exportCSV(){
   const quote=v=>{let s=String(v);if(/^\s*[=+@-]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"'}
-  const lines=[['日期','来源','商户','分类','类型','金额（元）','备注','付款方式或到账账户'],...book.rows.slice().sort(byDate).map(r=>[r.date,r.source,r.merchant,r.category,names[r.kind],(r.cents/100).toFixed(2),r.note,r.funding||''])]
+  const lines=[['日期','来源','商户','分类','类型','金额（元）','备注','资金账户','转入账户','商品','时间精度','状态'],...book.rows.slice().sort(byDate).map(r=>[r.date,r.source,r.merchant,r.category,names[r.type||r.kind],(r.cents/100).toFixed(2),r.note,r.funding?Accounts.label(r.funding,book):'',r.toAccount?Accounts.label(r.toAccount,book):'',r.product||'',r.timePrecision||'',r.status||''])]
   return download('合账明细-'+today()+'.csv','\ufeff'+lines.map(row=>row.map(quote).join(',')).join('\r\n'))
 }
 let restoring
@@ -320,7 +342,7 @@ async function checkBook(announce=false){
     const data=await BookStore.post('refresh')
     if(!data){if(announce)toast('已是最新账本');return}
     if(panel.open||saving||demo||document.hidden){deferredRefresh=true;return}
-    const state=JSON.parse(data),next=state.saved?validate(state.saved):fresh()
+    const state=JSON.parse(data),next=state.saved?Finance.migrate(state.saved):fresh()
     allDrafts=state.drafts
     const nextPending=Intake.outstanding(next,allDrafts)
     // 自动刷新只更新数据，保留用户正在查看的月份和筛选条件。
@@ -344,13 +366,15 @@ async function act(a,v){
       return
     }
     case 'accounts':return openAccounts()
+    case 'configureAccount':return configureAccount(v)
+    case 'saveAccount':return saveAccount(v)
     case 'balanceHint':return chooseBalanceHint()
     case 'assignBalance':return assignBalanceHint(v)
     case 'balancePicker':return chooseBalancePhoto(v||by('balanceName')?.value||'')
     case 'editBalance':return editBalance(v)
     case 'stampNow':by('balanceDate').value=Accounts.stamp(new Date()).replace(' ','T');return
     case 'setBalance':return setBalance(v)
-    case 'forgetBalance':return sheet('移除'+Accounts.label(v)+'余额？','<p class="bodycopy">保留所有收支和退款记录。</p><div class="actions">'+btn('accounts','取消','secondary')+btn('removeBalance','移除','secondary danger',v)+'</div>')
+    case 'forgetBalance':return sheet('移除'+Accounts.label(v,book)+'余额？','<p class="bodycopy">将移除此账户的全部余额快照，保留收支和退款记录。</p><div class="actions">'+btn('accounts','取消','secondary')+btn('removeBalance','移除','secondary danger',v)+'</div>')
     case 'removeBalance':case 'restoreBalance':return revertBalance(v,a==='restoreBalance')
     case 'confirmBalances':case 'skipBalances':return commitBalances(a==='skipBalances')
     case 'close':return panel.close()
@@ -399,8 +423,19 @@ async function act(a,v){
     case 'ignore':{const next={...book,seen:[...(book.seen||[]),v]};if(!demo)await write(next);book=next;pending=pending.filter(d=>d.uid!==v);return go('list')}
     case 'update':case 'updateAgain':{
       const old=book.rows[+v]
-      const category=by('editcat').value,kind=by('editkind').value,remember=by('remember')
-      const changed={...old,category,kind,funding:by('editfund').value}
+      const category=by('editcat').value,remember=by('remember')
+      let route
+      try{route=readRoute('editfund',by('editkind').value)}catch(err){by('editerr').textContent=err.message;return}
+      const {feeCents,kind}=route
+      const changed={...old,category,...route}
+      delete changed.feeCents
+      if(kind!=='refund')delete changed.refundOf
+      if(old.funding!==changed.funding){delete changed.tailHash;changed.fundingEvidence='手动指定'}
+      if(by('editTime')){
+        const date=by('editTime').value.replace('T',' ').replace(/^(.+ \d\d:\d\d)$/,'$1:00')
+        if(!BookSchema.validDate(date)){by('editerr').textContent='请检查交易时间';return}
+        if(date!==old.date){changed.date=date;changed.timePrecision='second'}
+      }
       if(by('revisedname')){
         const m=by('revisedname').value.trim(),x=by('revisedcents').value.trim()
         if(!m||!/^\d{1,10}(\.\d{1,2})?$/.test(x)||!Number(x)){
@@ -412,14 +447,14 @@ async function act(a,v){
         }
       }
       const next=remember&&(remember.checked||changed.merchant===old.merchant)?BookSchema.customize(book,changed.merchant,remember.checked?category:''):book
-      const affectsBalance=old.cents!==changed.cents||old.kind!==changed.kind||Accounts.cashKey(old.funding)!==Accounts.cashKey(changed.funding)
+      const affectsBalance=old.date!==changed.date||old.fromAccount!==changed.fromAccount||old.toAccount!==changed.toAccount||old.cents!==changed.cents||old.kind!==changed.kind||Accounts.cashKey(old.funding)!==Accounts.cashKey(changed.funding)
       const adjusted=affectsBalance?Accounts.detach(next,new Set([old.id])):next
-      return save({...adjusted,rows:book.rows.map((r,i)=>i===+v?changed:r)},remember?.checked?'已更新，以后将沿用这个分类':'已更新')
+      return save({...adjusted,rows:applyFee(book.rows.map((r,i)=>i===+v?changed:r),changed,feeCents)},remember?.checked?'已更新，以后将沿用这个分类':'已更新')
     }
     case 'delete':return sheet('删除这笔记录？','<p class="bodycopy">删除后，再次导入原文件时这笔会重新出现。</p><div class="actions">'+btn('close','取消','secondary')+btn('deleteOK','确定删除','secondary danger',v)+'</div>')
-    case 'deleteOK':return save({...Accounts.detach(book,new Set([book.rows[+v].id])),rows:book.rows.filter((r,i)=>i!==+v)},'已删除')
+    case 'deleteOK':return save(Finance.remove(book,[book.rows[+v].id]),'已删除')
     case 'undo':return sheet('撤销本批导入？','<p class="bodycopy">将撤销本批仍在账本中的 '+book.rows.filter(r=>r.batch===v).length+' 笔，包括后来修改过的记录。其他批次不受影响。</p><div class="actions">'+btn('close','取消','secondary')+btn('undoOK','确认撤销','secondary danger',v)+'</div>')
-    case 'undoOK':return save({...Accounts.detach(book,new Set(book.rows.filter(r=>r.batch===v).map(r=>r.id))),rows:book.rows.filter(r=>r.batch!==v),history:book.history.filter(h=>h.id!==v)},'已撤销本批导入')
+    case 'undoOK':return save(Finance.remove(book,book.rows.filter(r=>r.batch===v).map(r=>r.id),v),'已撤销本批导入')
     case 'backup':panel.close();return download('合账备份-'+today()+'.json',JSON.stringify(book))
     case 'csv':panel.close();return exportCSV()
     case 'recover':return by('restore').click()
@@ -432,10 +467,10 @@ by('restore').onchange=ev=>{const f=ev.target.files[0];ev.target.value='';restor
 panel.addEventListener('keydown',ev=>{if(ev.key==='Enter'&&ev.target.id==='needle')act('apply').catch(error)})
 window.startBook=(saved,inbox=[])=>{
   try{
-    book=saved?validate(saved):fresh()
+    book=Finance.migrate(saved||fresh())
     allDrafts=inbox
     pending=Intake.outstanding(book,inbox)
-    month=months(book.rows)[0]||nowMonth()
+    month=book.balances?.length?nowMonth():months(book.rows)[0]||nowMonth()
     render()
     return true
   } catch(err){main.innerHTML='<h1>合账</h1><p class="banner warn">未能打开账本，已停止写入。'+e(err.message)+'</p>';return false}

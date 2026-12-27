@@ -66,7 +66,7 @@ test('交易成功与收款方相邻不能拼成收入，收款账户不能盖�
 })
 
 test('同一支付宝付款页走操作按钮或相册时按付款方银行记一笔支出',()=>{
-  for(const name of ['schema','receipt','quick','billlist','wxdetail','wxcards','alicards','accounts','balances','bankspend','afterbalance','matching','capture','photos','intake']){
+  for(const name of ['schema','receipt','quick','billlist','wxdetail','wxcards','alicards','accounts','balances','bankspend','afterbalance','matching','finance','movements','capture','photos','intake']){
     require('../src/'+name+'.js')
   }
   const text='支付宝\n账单详情\n交易成功\n收款方 春日书屋\n实付金额 ¥6.27\n交易时间 2026-01-05 11:33:32\n付款方式 农业银行储蓄卡\n支付宝交易号 ALI900001'

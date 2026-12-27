@@ -23,7 +23,8 @@
         : kind === 'income' ? '收入' : Ledger.classify(merchant),
       note: '快捷指令 · 集中核对', via: 'inbox'
     }
-    if (Ledger.fundings?.includes(d.funding)) row.funding = d.funding
+    if (Ledger.fundings?.includes(d.funding)||globalThis.Finance?.custom(d.funding)) row.funding = d.funding
+    for(const k of ['orderHash','tailHash','product','timePrecision','ocrConfidence','fundingEvidence'])if(d[k])row[k]=d[k]
     return row
   }
 

@@ -1,0 +1,100 @@
+// 只用合成账本和虚构 CSV，检查从导入、补齐到账户余额重算的全过程。
+const {chromium}=require('playwright')
+const {pathToFileURL}=require('node:url'),path=require('node:path'),assert=require('node:assert/strict')
+const file={name:'支付宝测试.csv',mimeType:'text/csv',buffer:Buffer.from([
+  '\ufeff支付宝交易记录明细查询',
+  '交易时间,交易分类,交易对方,商品说明,收/支,金额,收/付款方式,交易状态,交易订单号,商家订单号,备注',
+  '2026-03-04 13:21:24,购物,纸飞机书店,蓝色便签,支出,4.60,农业银行储蓄卡,交易成功,DEMOFILE001,,',
+  '2026-03-04 12:21:24,购物,河西画室,蜡笔,支出,5.00,,交易成功,DEMOFILE002,,',
+  '2026-03-04 11:21:24,购物,海岸文具,铅笔,支出,2.00,,交易成功,DEMOFILE003,,'
+].join('\r\n'))}
+;(async()=>{
+ const browser=await chromium.launch({channel:'chrome',headless:true})
+ const p=await browser.newPage({viewport:{width:375,height:840},timezoneId:'Asia/Shanghai',offline:true,isMobile:true,hasTouch:true})
+ const errors=[]
+ p.on('pageerror',e=>errors.push(e.message))
+ p.setDefaultTimeout(3500)
+ const a=name=>p.locator('[data-act="'+name+'"]:visible').first().click()
+ const stored=()=>p.evaluate(()=>BookStore.read())
+ const closed=()=>p.locator('#sheet').waitFor({state:'hidden'})
+ const balances=async (a,b)=>{
+   const values=await p.evaluate(async()=>Object.fromEntries(Accounts.report(await BookStore.read()).list.map(r=>[r.funding,r.value])))
+   assert.deepEqual(values,{农业银行:a,工商银行:b})
+ }
+ try{
+   await p.clock.setFixedTime(new Date('2026-03-10T12:00:00Z'))
+   await p.goto(pathToFileURL(path.resolve(__dirname,'../合账.html')).href)
+   await p.locator('.total').waitFor()
+   await p.evaluate(async()=>{
+     const book=Accounts.apply(Finance.migrate(BookSchema.fresh()),['农业银行','工商银行'].map(funding=>({
+       funding,date:'2026-03-01 01:02:03',timePrecision:'second',cents:10000}))).book
+     await BookStore.write(book)
+   })
+   await p.reload()
+   await a('import')
+   await p.locator('#pick').setInputFiles(file)
+   await p.locator('#batchFund').waitFor()
+   assert.equal((await stored()).rows.length,1)
+   assert.equal((await stored()).reviewQueue[0].rows.length,2)
+   assert.equal(await p.locator('.photoPick:checked').count(),2)
+   assert.ok(await p.locator('[data-act="photoCommit"]').isDisabled())
+   assert.match(await p.locator('#photoRows').innerText(),/缺少明确的扣款账户/)
+   await balances(9540,10000)
+   await a('close')
+   await p.reload()
+   await a('inbox');await a('openpending')
+   await a('photoAll')
+   assert.equal(await p.locator('.photoPick:checked').count(),0)
+   await a('photoAll')
+   await p.selectOption('#batchFund','工商银行')
+   await a('photoCommit');await closed()
+   const saved=await stored()
+   assert.equal(saved.rows.length,3)
+   assert.equal(saved.reviewQueue.length,0)
+   assert.ok(saved.rows.every(x=>x.dataSource==='对账文件'&&x.orderHash.length===64))
+   assert.ok(!JSON.stringify(saved).includes('DEMOFILE'))
+   await balances(9540,9300)
+   await a('import')
+   await p.locator('#pick').setInputFiles(file)
+   await p.getByText('已跳过 3 笔重复').waitFor()
+   await a('close');await closed()
+   assert.deepEqual(await stored(),saved)
+   await a('list')
+   const detail=()=>p.locator('.entry').filter({hasText:'河西画室'}).click()
+   await detail()
+   await p.fill('#revisedcents','6.00')
+   await p.selectOption('#editfund','农业银行')
+   await a('update');await closed()
+   await balances(8940,9800)
+   await detail();await a('delete');await a('deleteOK');await closed()
+   await balances(9540,9800)
+   await a('import');await a('undo');await a('undoOK');await closed()
+   await balances(9540,10000)
+   await a('undo');await a('undoOK');await closed()
+   await balances(10000,10000)
+   await a('list');await a('manual')
+   await p.selectOption('#dsrc','银行')
+   await p.selectOption('#dkind','transfer')
+   await p.fill('#dcents','30')
+   await p.selectOption('#dfundFrom','农业银行');await p.selectOption('#dfundTo','工商银行')
+   await p.fill('#dfundFee','0.25');await a('submit');await closed()
+   await balances(6975,13000)
+   assert.deepEqual(await p.locator('.periods b').allTextContents(),['¥0.00','¥0.25','-¥0.25'])
+   await p.locator('.entry').filter({hasText:'内部转账'}).first().click()
+   await p.fill('#editfundFee','0');await a('update');await closed()
+   await balances(7000,13000)
+   assert.equal((await stored()).rows.length,1)
+   await a('detail');await a('delete');await a('deleteOK');await closed()
+   await balances(10000,10000)
+   await a('accounts');await a('configureAccount')
+   await p.fill('#accountName','测试钱包')
+   await a('saveAccount')
+   await p.getByText('测试钱包').first().waitFor()
+   assert.equal((await stored()).accounts.length,7)
+   assert.deepEqual(errors,[])
+   console.log('自动分流、重启核对、全选与批量指定账户、文件重放、编辑删除及整批撤销、转账手续费、自定义账户通过')
+ }catch(err){
+   console.error(errors,(await p.locator('body').innerText()).slice(-360))
+   throw err
+ }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1})

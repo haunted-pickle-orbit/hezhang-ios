@@ -69,7 +69,7 @@
       const dy=d-t+1,dx=r-l+1,pad=Math.max(2,dy*dx/(dx+dy)*.8)
       const x1=Math.max(0,l-pad*1.14)*src.width/w,x2=Math.min(w,r+1+pad*1.14)*src.width/w
       const y1=Math.max(0,t-pad)*src.height/h,y2=Math.min(h,d+1+pad)*src.height/h
-      found.push({x:x1,y:y1,w:x2-x1,h:y2-y1,cy:(y2+y1)/2})
+      found.push({x:x1,y:y1,w:x2-x1,h:y2-y1,cy:(y2+y1)/2,detectionConfidence:sum/b})
     }
     return found.sort((a,b)=>a.cy-b.cy).slice(0,128)
   }
@@ -81,21 +81,23 @@
       ctx.drawImage(src,x,y,w,h,0,0,width,48)
       out=await run(runtime.rec,tensor(ctx,Math.max(320,width),false))
       const f=out.data,n=out.dims.at(-1)
-      let last=-1,total=0,count=0,text='',weakNumber=false
+      let last=-1,total=0,count=0,text='',numberConfidence=null
       for(let start=0;start<f.length;start+=n){
         let top=0
         for(let j=1;j<n;j++)if(f[top+start]<f[j+start])top=j
         if(top&&top!==last){
           const char=runtime.keys[top]||'',score=f[top+start]
-          if(enhanced&&/[0-9０-９.,，．]/.test(char)&&score<.55)weakNumber=true
+          if(/[0-9０-９.,，．]/.test(char))numberConfidence=Math.min(numberConfidence??1,score)
           text+=char;total+=score;count++
         }
         last=top
       }
       // 保留同框的账户名、交易状态等字样，但不补猜低置信的数字或小数点。
-      if(enhanced&&/[0-9０-９]/.test(text)&&(weakNumber||total/count<.75))
-        return text.replace(/[0-9０-９.,，．]+/g,'□').trim()
-      return count&&total/count>=.58?text.trim():''
+      const confidence=count?total/count:0
+      if(enhanced&&/[0-9０-９]/.test(text)&&(numberConfidence<.55||confidence<.75))
+        text=text.replace(/[0-9０-９.,，．]+/g,'□')
+      else if(confidence<.58)return null
+      return text.trim()?{text:text.trim(),confidence,numberConfidence}:null
     }finally{out?.dispose?.();ctx.canvas.width=0}
   }
   // 同屏常有浅底黑字与深色卡片白字。每个小区取最常见的底色，按文字与底色
@@ -122,23 +124,57 @@
     const mask=await run(runtime.det,tensor(ctx,ctx.canvas.width,true))
     try{return rectangles(mask,src)}finally{mask.dispose?.()}
   }
-  async function readBoxes(src,boxes,stopped,lines,enhanced=false,offset=0){
+  // 保留原图像素坐标。同行按中心距分组，纵向仅关联有水平投影重叠的文字框，
+  // 避免把左侧的“收付款”错当成右侧钱包金额的标签。
+  function layout(input,width,height){
+    const groups=[]
+    const ordered=input.map(b=>({...b,cx:b.x+b.w/2,cy:b.y+b.h/2})).sort((a,b)=>a.cy-b.cy||a.x-b.x)
+    for(const b of ordered){
+      let row=groups.at(-1)
+      if(!row||b.cy-row[0].cy>Math.min(b.h,row[0].h)*.45){
+        row=[]
+        groups.push(row)
+      }
+      row.push(b)
+    }
+    const boxes=[]
+    const rows=groups.map((group,row)=>{
+      group.sort((a,b)=>a.x-b.x)
+      const ids=group.map((b,column)=>{
+        const id=boxes.length
+        Object.assign(b,{id,row,column,left:column?id-1:null,right:column+1<group.length?id+1:null,
+          above:null,below:null})
+        boxes.push(b)
+        return id
+      })
+      return {ids,text:group.map(b=>b.text).join(' ')}
+    })
+    // 相邻行有多列时，优先对齐垂直距离较近且列中心接近的框。
+    for(const b of boxes){
+      let above=Infinity,below=Infinity
+      for(const a of boxes){
+        if(a.row===b.row)continue
+        const overlap=Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x)
+        if(overlap<.3*Math.min(a.w,b.w))continue
+        const score=Math.abs(a.cy-b.cy)+.25*Math.abs(a.cx-b.cx)
+        if(a.row<b.row&&score<above){above=score;b.above=a.id}
+        if(a.row>b.row&&score<below){below=score;b.below=a.id}
+      }
+    }
+    return {width,height,boxes,rows,text:rows.map(r=>r.text).join('\n')}
+  }
+  async function readBoxes(src,boxes,stopped,blocks,enhanced=false,offset=0){
     for(const box of boxes){
       if(stopped())return
-      const text=await readLine(src,box,enhanced)
-      if(!text)continue
-      const cy=box.cy+offset
-      let line=lines.at(-1)
-      if(!line||Math.abs(cy-line[0].cy)>Math.min(box.h,line[0].h)*.42){
-        line=[];lines.push(line)
-      }
-      line.push({...box,cy,text})
-      if(lines.length%4===0)await new Promise(r=>setTimeout(r,0))
+      const result=await readLine(src,box,enhanced)
+      if(!result)continue
+      blocks.push({...box,...result,y:box.y+offset})
+      if(blocks.length%4===0)await new Promise(r=>setTimeout(r,0))
     }
   }
   // 备用识别按屏宽而非长边缩放，从原图直接分段取样。单个检测区的两边
   // 均为 32 的倍数；重叠区按文字中心归属，避免重读或在边缘截断金额。
-  async function readTiles(img,stopped,lines){
+  async function readTiles(img,stopped,blocks){
     const scale=Math.min(1.75,864/img.width,6208/img.height)
     const round=n=>Math.max(32,Math.round(n*scale/32)*32)
     const w=round(img.width),height=round(img.height),h=Math.min(height,1024)
@@ -157,12 +193,13 @@
         contrast(ctx)
         const boxes=(await detect(ctx,ctx.canvas)).filter(b=>b.cy>=top&&b.cy<bottom).slice(0,remaining)
         remaining-=boxes.length
-        await readBoxes(ctx.canvas,boxes,stopped,lines,true,offset)
+        await readBoxes(ctx.canvas,boxes,stopped,blocks,true,offset)
         await new Promise(r=>setTimeout(r,0))
       }
+      return {width:w,height}
     }finally{ctx.canvas.width=0}
   }
-  async function read(file,stopped=()=>false,enhanced=false){
+  async function read(file,stopped=()=>false,enhanced=false,onLayout){
     if(!runtime)throw Error('请先载入离线识别包。')
     const url=URL.createObjectURL(file),img=new Image()
     let src
@@ -171,8 +208,9 @@
       await img.decode()
       if(stopped())return ''
       if(!img.width||!img.height||img.width*img.height>40000000)throw Error('图片无法读取或尺寸过大。')
-      const lines=[]
-      if(enhanced===true)await readTiles(img,stopped,lines)
+      const blocks=[]
+      let size
+      if(enhanced===true)size=await readTiles(img,stopped,blocks)
       else{
         const k=Math.min(1,3000/Math.max(img.width,img.height))
         const ctx=canvas(Math.round(img.width*k),Math.round(img.height*k))
@@ -186,11 +224,16 @@
           small.drawImage(src,0,0,w,h)
           boxes=await detect(small,src)
         }finally{small.canvas.width=0}
-        await readBoxes(src,boxes,stopped,lines)
+        await readBoxes(src,boxes,stopped,blocks)
+        size=src
       }
       if(stopped())return ''
-      return lines.map(a=>a.sort((x,y)=>x.x-y.x).map(b=>b.text).join(' ')).join('\n')
+      const sx=img.width/size.width,sy=img.height/size.height
+      const page=layout(blocks.map(b=>({...b,x:b.x*sx,y:b.y*sy,w:b.w*sx,h:b.h*sy})),img.width,img.height)
+      // 回调随单张图结束释放，缓存仍然只保存模型。旧调用方继续收到字符串。
+      onLayout?.(page)
+      return page.text
     }finally{if(src)src.width=0;img.src='';URL.revokeObjectURL(url)}
   }
-  window.LocalOCR={verify,open,read,ready:()=>!!runtime,size}
+  window.LocalOCR={verify,open,read,layout,ready:()=>!!runtime,size}
 })()

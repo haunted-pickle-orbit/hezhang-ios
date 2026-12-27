@@ -1,6 +1,6 @@
 const {test}=require('node:test')
 const assert=require('node:assert/strict')
-for(const name of ['ledger','schema','receipt','quick','billlist','wxdetail','wxcards','alicards','accounts','balances','income','bankspend','afterbalance','matching','capture','photos','intake','scan'])require('../src/'+name+'.js')
+for(const name of ['ledger','schema','receipt','quick','billlist','wxdetail','wxcards','alicards','accounts','balances','income','bankspend','afterbalance','matching','finance','movements','capture','photos','intake','scan'])require('../src/'+name+'.js')
 
 const base=new Date(2026,5,3,13,11,22)
 const wallet='服务\n收付款 钱包\n¥63.18\n金融理财\n生活服务'

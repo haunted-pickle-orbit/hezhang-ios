@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-for (const f of ['ledger', 'schema', 'receipt', 'billlist', 'quick', 'wxdetail','wxcards','alicards','accounts','balances','income','bankspend','matching','capture', 'inbox']) require('../src/' + f + '.js')
+for (const f of ['ledger', 'schema', 'receipt', 'billlist', 'quick', 'wxdetail','wxcards','alicards','accounts','balances','income','bankspend','matching','finance','movements','capture', 'inbox']) require('../src/' + f + '.js')
 const now = new Date(2026, 11, 27, 19, 15)
 const book = BookSchema.fresh()
 const draft = { uid: 'draft-a', reason: '直接入账未开启。', merchant: '云杉咖啡', kind: 'expense',
@@ -12,7 +12,7 @@ const states = (list, b) => plan(list, b).map(x => x.state)
 
 test('实际关闭直接入账产生的草稿可预选，沿用商户分类，订单号和无号 ID 稳定', () => {
   const b = BookSchema.customize(book, '云杉咖啡', '学习')
-  const { draft: live } = Capture.decide({...b,smartCapture:false}, '微信支付\n支付成功\n收款方：云杉咖啡\n￥13.50\n完成', now)
+  const { draft: live } = Capture.decide({...b,smartCapture:false}, '微信支付\n支付成功\n收款方：云杉咖啡\n￥13.50\n付款方式 零钱\n完成', now)
   const lines = plan([live, other], b)
   assert.deepEqual(lines.map(t => t.state), ['ready', 'ready'])
   assert.deepEqual(plan([live, other], b), lines)

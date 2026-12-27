@@ -52,7 +52,7 @@ async function nativeHome(){
     const n=await ask(r.merchant,text,['返回','删除这笔'])
     if(n===1&&await ask('确认删除这笔记录？',r.merchant+'  '+money(r.cents)+'\n仅从本机账本删除。',['确认删除'])===0){
       const b=book()
-      save({...Accounts.detach(b,new Set([r.id])),rows:b.rows.filter(t=>t.id!==r.id)})
+      save(Finance.remove(b,[r.id]))
       note='已从账本删除'
     }
   }
@@ -69,7 +69,7 @@ async function nativeHome(){
   function refresh(){
     const data=readBook()
     if(!data&&initial)throw Error('暂时无法读取账本，请稍后再刷新。')
-    const checked=data?BookSchema.validate(JSON.parse(data)):null
+    const checked=data?Finance.migrate(JSON.parse(data)):null
     initial=data
     saved=checked
     reloadDrafts()
@@ -198,6 +198,7 @@ async function nativeHome(){
           id:order?(source==='银行'?'bank:t:':source==='微信'?'wx:t:':'ali:t:')+encodeURIComponent(r.order):'list:'+id(),batch,via:d.type==='list'?'list':'inbox',
           note:(d.cards?'微信支付卡片':'快捷指令核对')+(date.endsWith(' 00:00:00')?' · 仅日期':''),
           ...(source===r.source&&Ledger.fundings.includes(r.funding)?{funding:r.funding}:{})}
+        if(r.orderHash&&source===r.source)row.orderHash=r.orderHash
         const match=index.find(row)
         if(match){
           const exact=match.id===row.id
@@ -224,6 +225,7 @@ async function nativeHome(){
   async function review(){
     const b=book(),ds=pending()
     if(!ds.length){note='目前没有待核对记录';return}
+    if(ds.some(d=>d.uid.startsWith('review-')||(d.rows||[d]).some(Finance.isMove)))return fullBook()
     if(ds.length===1)return reviewDraft(ds[0])
     const ready=Inbox.plan(b,ds).filter(t=>t.state==='ready').slice(0,6)
     const titles=ds.map(d=>d.type==='list'?(d.source||'账单')+' · '+d.rows.length+' 笔':
@@ -248,14 +250,16 @@ async function nativeHome(){
     const reply=await worker.evaluateJavaScript('void Promise.resolve().then(()=>window.parseForPhone('+js(packs)+')).then(p=>{completion(JSON.stringify({parsed:p}))},e=>{completion(JSON.stringify({error:String(e.message||e)}))});true',true)
     const output=JSON.parse(reply)
     if(!output.parsed)throw Error(output.error||'本次读取失败，请检查文件后重试。')
-    const b=book(),plan=Reconcile.plan(b,output.parsed)
+    const b=book()
+    if(b.smartCapture!==false)return fullBook(paths)
+    const plan=Reconcile.plan(b,output.parsed)
     const {rows,fuzzy,invalid,skipped,duplicates,conflicts,funds}=plan
     const risky=invalid||fuzzy.length||conflicts.length
     const sums=summary(rows)
     const info=['新增 '+rows.length+' 笔，重复 '+duplicates+' 笔','净支出 '+money(sums.net)+'，收入 '+money(sums.income),
       '补全付款方式 '+funds.size+' 笔，跳过 '+skipped+' 笔']
     if(risky)info.push('另有疑似重复 '+fuzzy.length+' 笔，冲突 '+conflicts.length+' 笔，无法识别 '+invalid+' 行。这些记录不会自动保存。')
-    const choices=rows.length||funds.size?['确认导入','逐笔核对']:['逐笔核对']
+    const choices=rows.length||funds.size||plan.enhancements?.size?['确认导入','逐笔核对']:['逐笔核对']
     const n=await ask('核对账单',info.join('\n'),choices)
     if(n<0)return
     if(choices[n]==='逐笔核对')return await fullBook(paths)
@@ -285,7 +289,7 @@ async function nativeHome(){
   }
   // 列表即使只有一条也走图形核对页，保留日期等校验。
   const inbox=pending()
-  if(inbox.length===1&&inbox[0].type!=='list'){
+  if(inbox.length===1&&!inbox[0].type&&!inbox[0].smartList){
     stage='核对草稿'
     await perform(review)
   }
@@ -314,8 +318,10 @@ async function nativeHome(){
       await choose('当前估算合计 '+money(report.sum),report.list.map(r=>Accounts.label(r.funding)+'  '+money(r.value)).join('\n'),[],'完成')
     })
     item('导出本机备份',()=>DocumentPicker.exportString(JSON.stringify(b),'合账备份-'+now().slice(0,10)+'.json'))
-    const message=[b.balances?.length?'总收入 · 当前余额估算 '+money(Accounts.report(b).sum):'',
-      '净支出 '+money(sums.net)+'    月收入 '+money(sums.income)+'    '+rows.length+' 笔',
+    const current=month===now().slice(0,7)
+    const view=current?Accounts.report(b):month>now().slice(0,7)?null:Accounts.report(b,new Date(+month.slice(0,4),Number(month.slice(5)),0,23,59,59),true)
+    const message=[view?.list.length?(current?'总资产':'月末总资产')+' · 已知账户估算 '+money(view.sum):'余额资料不足',
+      '净支出 '+money(sums.net)+'    月收入 '+money(sums.income)+'    结余 '+money(sums.income-sums.net)+'    '+rows.length+' 笔',
       note,ds.length?'草稿未计入收支，点「待核对」处理。':''].filter(Boolean).join('\n')
     const n=await choose('合账 · '+month.replace('-',' 年 ')+' 月',message,entries.map(x=>x.label),'关闭')
     if(!entries[n])return

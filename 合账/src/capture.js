@@ -33,6 +33,8 @@
       throw Error('请移除敏感内容，仅截取付款页。')
     s=Ledger.cleanPromos(s)
     // 先按页面结构分流。单笔的交易单号与底部条码不经过列表的长号码检查。
+    const movement=Movements.parse(s,now)
+    if(movement)return {draft:movement,eligible:movement.confident,reason:movement.reason}
     const debit=BankSpend.parse(s,now)
     if(debit)return {draft:debit,eligible:false,reason:'请核对银行支出。'}
     const received=IncomeCapture.parse(s,now)
@@ -57,19 +59,27 @@
     const {draft,eligible,reason}=recognize(text,now)
     const hold=why=>({status:'pending',draft:{...draft,reason:why,uid:'draft-'+uid()}})
     if(draft.type==='list')return hold(reason)
+    Object.assign(draft,Finance.evidence(text,draft))
+    Finance.resolve(book,[draft])
     const row=one(book,draft)
     row.timePrecision=/\d{1,2}[月/-]\d{1,2}日?\s+\d{1,2}:\d\d/.test(text)?'second':'estimated'
     const info=Matching.index(book.rows).match(row)
-    if(info.state==='duplicate')return {status:'duplicate'}
+    if(info.state==='duplicate'){
+      const better=Matching.enrich(info.hit,row)
+      return {status:'duplicate',book:better?{...book,rows:book.rows.map(x=>x===info.hit?better:x)}:book}
+    }
+    if(info.state==='conflict')return hold(info.reason)
     const match=info.hit
     if(match&&match.id===row.id){
       if(match.cents===row.cents&&match.kind===row.kind)return {status:'duplicate'}
       return hold('订单号已存在，但金额或收支方向不同，请对照原单。')
     }
     if(match)return hold('发现一笔金额和时间相近的记录，请检查是否重复。')
+    if(Finance.missing(draft))return hold(Finance.missing(draft))
     if(!eligible)return hold(reason)
     if(book.smartCapture===false)return hold('直接入账未开启。')
-    return {status:'saved',row,book:BookSchema.validate({...book,rows:book.rows.concat(row)})}
+    const saved=Finance.record(row,{...draft,confident:true},'快捷指令')
+    return {status:'saved',row:saved,book:BookSchema.validate({...book,rows:book.rows.concat(saved)})}
   }
   globalThis.Capture=Object.freeze({index,recognize,decide,fromApp})
 })()

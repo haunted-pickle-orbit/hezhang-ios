@@ -1,6 +1,6 @@
 const {test}=require('node:test')
 const assert=require('node:assert/strict')
-for(const name of ['ledger','schema','receipt','quick','billlist','wxdetail','wxcards','alicards','accounts','balances','income','bankspend','afterbalance','matching','capture','photos','intake','reconcile'])
+for(const name of ['ledger','schema','receipt','quick','billlist','wxdetail','wxcards','alicards','accounts','balances','income','bankspend','afterbalance','matching','finance','movements','capture','photos','intake','reconcile'])
   require('../src/'+name+'.js')
 const now=new Date(2026,0,5,16,0)
 const card=(shop,time,amount,method='农行储蓄卡')=>[shop,time,'付款成功','￥'+amount,'查看详情','付款方式 '+method].join('\n')
@@ -79,8 +79,9 @@ test('单笔详情自动入账，再遇同平台订单跳过，同号不同金�
 test('明确负号、无符号、收入逐行判断，不能借用旁边一笔的负号',()=>{
   const preview='微信支付\n全部账单\n春日书屋 -6.27\n2026年1月5日 11:33\n小鹿面馆 ¥13.00\n2026年1月4日 13:22\n风车面馆 +5.00\n2026年1月3日 09:10'
   const a=run(preview)
-  assert.deepEqual([a.added,a.pending,a.sum],[1,2,627])
-  assert.deepEqual(a.draft.rows.map(r=>r.kind),['expense','income'])
+  assert.deepEqual([a.added,a.pending,a.sum],[0,3,0])
+  assert.deepEqual(a.draft.rows.map(r=>r.kind),['expense','expense','income'])
+  assert.match(a.draft.rows[0].reason,/扣款账户/)
 })
 test('支付失败、敏感信息不应自动保存。旧金额上限不再拦截',()=>{
   assert.throws(()=>run(first.replace('付款成功','付款失败')))
@@ -146,7 +147,7 @@ test('已入账的一笔不能抵消同屏多笔，未来时间与日期不完�
   const r={...book.rows[0],id:'',confident:true,order:'ALI900001',pic:0}
   const rows=[r,{...r,order:'ALI900002',pic:1}]
   const decisions=Intake.check(bank,rows,now)
-  assert.deepEqual(rows.map(t=>decisions.get(t).state),['duplicate','possible'])
+  assert.deepEqual(rows.map(t=>decisions.get(t).state),['duplicate','new'])
   assert.equal(run(first.replace('11:33','19:33')).pending,1)
   assert.equal(run('支付宝\n付款成功\n商户名称 春日书屋\n¥6.27\n交易时间 2026-01-05').status,'pending')
 })

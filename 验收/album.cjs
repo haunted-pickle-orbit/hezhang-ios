@@ -91,7 +91,8 @@ let browser,page
   async function verifyBatch(){
     await entries.nth(2).waitFor()
     assert.equal(await entries.count(),3)
-    assert.equal(await p.locator('.total').innerText(),'¥54.35')
+    assert.equal(await p.locator('.total').innerText(),'—')
+    assert.equal(await p.locator('.periods b').nth(1).innerText(),'¥54.35')
     const book=await stored()
     assert.equal(book.rows.length,3)
     assert.equal(book.history.length,1)
@@ -105,7 +106,11 @@ let browser,page
       assert.equal(r.cents,bill.cents)
       assert.equal(r.date,bill.date)
       assert.equal(r.funding,bill.funding)
-      if(bill.order)assert.equal(r.id,(bill.source==='支付宝'?'ali:t:':'wx:t:')+bill.order)
+      if(bill.order){
+        assert.equal(r.orderHash,require('node:crypto').createHash('sha256').update(bill.order).digest('hex'))
+        assert.equal(r.id,(bill.source==='支付宝'?'ali:h:':'wx:h:')+r.orderHash)
+        assert.ok(!JSON.stringify(book).includes(bill.order))
+      }
       else assert.ok(!r.id.startsWith('wx:t:'))
       const entry=entries.filter({hasText:bill.merchant})
       assert.ok((await entry.innerText()).includes(bill.funding))

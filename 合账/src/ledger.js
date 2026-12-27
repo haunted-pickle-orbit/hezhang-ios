@@ -246,6 +246,10 @@
     type: ['交易分类', '交易类型', '类型', '分类'],
     status: ['当前状态', '交易状态', '支付状态', '状态'],
     order: ['交易单号', '交易订单号', '交易号', '微信支付订单号', '支付宝交易号', '订单号'],
+    original: ['原交易单号','原交易号','原订单号','原支付单号','原支付订单号'],
+    refund: ['退款单号','退款交易号','退款订单号','退款交易单号'],
+    fee: ['手续费','提现手续费','服务费','转账手续费'],
+    net: ['实际到账金额','实际到账','到账金额'],
     memo: ['备注', '交易备注']
   }
 
@@ -254,7 +258,7 @@
     if (/支付宝|alipay|^ali$|^zfb$/i.test(value)) return '支付宝'
     return ''
   }
-  function header(rows, hint) {
+  function header(rows, hint, detailed) {
     let preamble = ''
     for (let i = 0; i < Math.min(rows.length, 150); i++) {
       const row = rows[i]
@@ -269,12 +273,16 @@
           (cols.merchant >= 0 || cols.item >= 0 || cols.type >= 0)) {
         const signature = names.join('|')
         const ali = /支付宝交易号|交易分类|交易订单号|商品说明|对方账号|收\/付款方式|交易创建时间|商家订单号/.test(signature)
-        const wx = /微信支付订单号|当前状态|商户单号|交易单号/.test(signature)
+        const wx = names.some(n=>/^(?:微信支付订单号|当前状态|商户单号|交易单号)$/.test(n))
         const source = (ali !== wx ? (ali ? '支付宝' : '微信') : '') || preamble || origin(hint)
         if (!source) throw new Error('无法判断账单来自微信还是支付宝，请选择带原始表头的个人对账文件。')
         const accounts = []
         for (const [j, name] of names.entries()) {
-          const label = accountKey(name)
+          let label = accountKey(name)
+          if (detailed) {
+            if (/^(?:提现账户|充值方式|资金来源|转出方|转出银行卡)$/.test(label)) label = '转出账户'
+            if (/^(?:提现至|提现到|充值至|充值到|转入方|转入银行卡)$/.test(label)) label = '转入账户'
+          }
           if (roleOf.has(label)) accounts.push([j, label])
         }
         return { source, cols, accounts, start: i + 1 }
@@ -348,10 +356,103 @@
     const s = field(v).replace(/^'/, '').trim()
     return /^(?:0+|\d+(?:\.\d+)?e[+-]?\d+|null|N\/A)$/i.test(s) ? '' : s
   }
+  function usableOrder(v) {
+    const order=orderOf(v)
+    return /[*…•\u0000-\u001f]|\.{3,}|^(?:未知|undefined)$/i.test(order) ? '' : order
+  }
 
-  function parse(rows, sourceHint = '') {
+  function precisionOf(value, date) {
+    const raw = key(value)
+    if (value instanceof Date || /^\d{5}(?:\.\d+)?$/.test(raw))
+      return date.endsWith(' 00:00:00') ? 'day' : date.endsWith(':00') ? 'minute' : 'second'
+    if (raw.match(/:/g)?.length === 2 || /^\d{14}$/.test(raw)) return 'second'
+    return raw.includes(':') ? 'minute' : 'day'
+  }
+
+  // 只在本方付款或到账列内取尾号。保留与本机账户匹配所需的摘要，不保留号码。
+  function cardEvidence(record, methods) {
+    const priority = record.kind === 'expense' ? ['expense','shared'] :
+      record.kind === 'income' ? ['income','shared'] : ['refund','income','shared']
+    for (const role of priority) {
+      const entries = methods.filter(([label])=>roleOf.get(label) === role)
+      if (!entries.length) continue
+      if (entries.length>1 && !fundingFor(entries,record.kind)) record.accountConflict=true
+      const tails = new Set()
+      for (const [,method,raw] of entries) {
+        if (method && !cardType(method)) continue
+        const normalized = key(raw)
+        if (/对方|收单|商家|商户|信用卡|贷记卡/.test(normalized)) continue
+        const tail = normalized.match(/(?:尾号(?:为)?[:]?|\(|[*•xX]{2,}|卡)(\d{4})\)?$/)?.[1]
+        if (tail) tails.add(tail)
+      }
+      if (tails.size > 1) record.accountConflict = true
+      if (tails.size === 1 && globalThis.Matching) record.tailHash = Matching.fingerprint('card:' + [...tails][0])
+      break
+    }
+  }
+
+  // 显式启用的导入路径才增加字段，原始 CSV/XLSX 解析接口仍可独立使用。
+  function details(record,cell,methods,type,item,status,order) {
+    const state = key(status)
+    record.product = item.slice(0,120)
+    record.timePrecision = precisionOf(cell('date'),record.date)
+    const success = /^(?:成功|已到账|已转入|已转出|已收款|已入账|已收钱|已支付|已完成|已存入|已退款|已退回|已退还|部分退款|(?:交易|付款|支付|转账|收款|收钱|充值|提现|退款|到账|转入|转出|扣款)成功)(?:$|[(,])/.test(state)
+    record.status = success ? 'success' : 'unknown'
+    record.confident = success
+    record.type = record.kind
+    if (record.kind === 'refund') {
+      record.refundSuccess = success && /退款|已退还|已退回/.test(state)
+      const refund = usableOrder(cell('refund'))
+      if (order && globalThis.Matching) record.originalHash = Matching.fingerprint(order)
+      if (refund && globalThis.Matching) {
+        record.refundHash = Matching.fingerprint(refund)
+        record.orderHash = record.refundHash
+      }
+    } else if (order && globalThis.Matching) {
+      record.orderHash = Matching.fingerprint(order)
+    }
+    // 共享列的含义随流向改变，不能同时给转出与转入填同一张卡。
+    const label = type+' '+item
+    const intoBank = /提现/.test(label)
+    const destination=([k,f])=>roleOf.get(k)==='shared' && intoBank && !['余额','零钱','余额宝','零钱通'].includes(f)
+    const from = fundingFor(methods.filter(m=>!destination(m)),'expense')
+    const to = fundingFor(methods.filter(m=>roleOf.get(m[0])!=='shared'||destination(m)),'income')
+    // 普通转账记录的收款人可能是他人，不能据对方银行名称推断本人账户间流转。
+    const flow = record.kind!=='refund' && globalThis.Movements?.identify(label,
+        record.kind==='income'?'':from,record.kind==='expense'?'':to)
+    if (flow) {
+      if(!flow.toAccount&&flow.fromAccount&&/本人账户转账|同名转账|内部转账/.test(label)&&
+         /^(?:微信)?零钱通$|^(?:支付宝)?余额宝$/.test(record.merchant))flow.toAccount=fundingOf(record.merchant)
+      Object.assign(record,flow)
+      record.category='转账'
+      if (!flow.fromAccount || !flow.toAccount || flow.fromAccount===flow.toAccount) record.confident=false
+      if (flow.fromAccount && flow.fromAccount===flow.toAccount) {
+        record.toAccount=''
+        record.accountConflict=true
+      }
+      const rawFee=field(cell('fee')), rawNet=field(cell('net'))
+      const fee=rawFee ? centsOf(rawFee) : 0
+      const net=rawNet ? centsOf(rawNet) : record.cents
+      // 主金额已含手续费时按实到金额流转，手续费单列。无法解释差额时保留核对。
+      if (fee===null || net===null || !net || (net!==record.cents && net+fee!==record.cents) ||
+          /手续费|服务费/.test(label) && !rawFee && !/免手续费|免服务费/.test(label)) {
+        record.confident=false
+        record.reason='请核对手续费和实际到账金额'
+      } else if (fee) {
+        record.cents=net
+        record.feeCents=fee
+      }
+    } else if (record.kind!=='neutral') {
+      cardEvidence(record,methods)
+      const account=globalThis.Accounts?.cashKey?.(record.funding)||''
+      if (record.kind==='expense') record.fromAccount=account
+      else record.toAccount=account
+    }
+  }
+
+  function parse(rows, sourceHint = '', detailed = false) {
     if (!Array.isArray(rows)) throw new Error('无法读取账单表格。')
-    const { source, cols, accounts, start } = header(rows, sourceHint)
+    const { source, cols, accounts, start } = header(rows, sourceHint, detailed)
     const records = []
     const seen = new Map()
     let invalid = 0, skipped = 0
@@ -363,7 +464,7 @@
       if (aliases.date.includes(key(dateCell)) || /^(?:[-=＊*]{3,}|总计|总共|合计|共计|共\s*\d+\s*笔|收入[:：]|支出[:：]|说明[:：]|温馨提示|导出时间)/.test(dateCell)) continue
       const type = description(cell('type')), status = description(cell('status')), item = description(cell('item'))
       const kind = kindOf(key(cell('direction')), type, status, item)
-      if (kind === 'skip') { skipped++; continue }
+      if (kind === 'skip' || detailed && /未成功|未完成|待处理|待入账|待到账|待确认|暂未|将到账|未到账|已拒绝|预授权|已失效|已过期/.test(key(status))) { skipped++; continue }
       const date = dateOf(cell('date'))
       const cents = centsOf(cell('amount'))
       if (!date || !kind || cents === null) { invalid++; continue }
@@ -375,13 +476,17 @@
       let category = classify(merchant, item + ' ' + type)
       if (kind === 'income' && category === '其他') category = '收入'
 
-      const order = orderOf(cell('order'))
+      const order = !detailed ? orderOf(cell('order')) : kind==='refund' && field(cell('original'))
+        ? usableOrder(cell('original')) : usableOrder(cell('order'))
       const prefix = source === '微信' ? 'wx:' : 'ali:'
       let id
       if (order && kind !== 'refund') id = prefix + 't:' + encodeURIComponent(order)
       else {
         // 同一原单可分多次退款。缺少单号时用文件内出现次数保留同秒同额的真实多笔交易。
         const facets = order ? [order, date, cents] : [date, cents, kind, merchant, item]
+        // 两份文件可能各自只包含其中一次分次退款，不能让各自的第 1 行共享标识。
+        const refund = detailed && kind==='refund' && usableOrder(cell('refund'))
+        if (refund) facets.push(refund)
         const base = prefix + (order ? 'r:' : 'f:') + encodeURIComponent(JSON.stringify(facets))
         const ordinal = (seen.get(base) || 0) + 1
         seen.set(base, ordinal)
@@ -393,11 +498,13 @@
         const raw = field(row[index])
         if (!raw) continue
         // 微信对账表把同一列「支付方式」用于收支两侧，单笔付款页没有这个约定。
-        const shared = source === '微信' && kind === 'income' && label === '支付方式'
-        methods.push([shared ? '收/付款方式' : label, fundingOf(raw)])
+        const shared = source === '微信' && label === '支付方式' &&
+          (kind === 'income' || detailed && kind === 'neutral' && /提现/.test(type+' '+item))
+        methods.push([shared ? '收/付款方式' : label, fundingOf(raw), raw])
       }
       const funding = fundingFor(methods, kind)
       if (funding) record.funding = funding
+      if (detailed) details(record,cell,methods,type,item,status,order)
       records.push(record)
     }
     return { source, records, skipped, invalid }

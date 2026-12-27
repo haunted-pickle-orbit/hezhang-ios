@@ -227,6 +227,13 @@ header .icon svg,.filters .icon svg{width:21px;height:21px}
 .twocol{align-items:center;gap:clamp(12px,6vw,33px)}
 .twocol div{display:grid;min-width:0;gap:4px;color:var(--muted);font-size:12.5px}
 .twocol b{font-size:17px;font-weight:600;letter-spacing:-.25px;color:var(--ink);overflow-wrap:anywhere}
+.twocol.periods{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.periods>div:last-child{text-align:right}.periods>div:nth-child(2){text-align:center}
+.assetNote{color:var(--muted);font-size:12px;margin-top:10px}
+.assetNote .link{display:inline-flex;gap:5px;align-items:center;padding:6px 0}
+.cap .openWallet{background:#ffffffbd;min-height:35px;box-shadow:0 2px 7px #3273c40b}
+.cap .todayLink{margin-right:6px}
+@media(max-width:355px){.cap .todayLink{display:none}.cap{font-size:12px}.periods b{font-size:13px}}
 .twocol .link{display:flex;align-items:center;gap:5px;font-size:14px;white-space:nowrap}
 .syncLink svg{width:17px;height:17px}
 .openWallet{display:inline-flex;align-self:center;flex:none;align-items:center;justify-content:center;gap:5px;font-size:14px;font-weight:600;background:var(--soft);border-radius:22px;min-height:39px;margin-left:auto;padding:0 13px;color:var(--brand)}
@@ -990,6 +997,10 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     type: ['交易分类', '交易类型', '类型', '分类'],
     status: ['当前状态', '交易状态', '支付状态', '状态'],
     order: ['交易单号', '交易订单号', '交易号', '微信支付订单号', '支付宝交易号', '订单号'],
+    original: ['原交易单号','原交易号','原订单号','原支付单号','原支付订单号'],
+    refund: ['退款单号','退款交易号','退款订单号','退款交易单号'],
+    fee: ['手续费','提现手续费','服务费','转账手续费'],
+    net: ['实际到账金额','实际到账','到账金额'],
     memo: ['备注', '交易备注']
   }
 
@@ -998,7 +1009,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     if (/支付宝|alipay|^ali$|^zfb$/i.test(value)) return '支付宝'
     return ''
   }
-  function header(rows, hint) {
+  function header(rows, hint, detailed) {
     let preamble = ''
     for (let i = 0; i < Math.min(rows.length, 150); i++) {
       const row = rows[i]
@@ -1013,12 +1024,16 @@ https://github.com/nodeca/pako/blob/main/LICENSE
           (cols.merchant >= 0 || cols.item >= 0 || cols.type >= 0)) {
         const signature = names.join('|')
         const ali = /支付宝交易号|交易分类|交易订单号|商品说明|对方账号|收\/付款方式|交易创建时间|商家订单号/.test(signature)
-        const wx = /微信支付订单号|当前状态|商户单号|交易单号/.test(signature)
+        const wx = names.some(n=>/^(?:微信支付订单号|当前状态|商户单号|交易单号)$/.test(n))
         const source = (ali !== wx ? (ali ? '支付宝' : '微信') : '') || preamble || origin(hint)
         if (!source) throw new Error('无法判断账单来自微信还是支付宝，请选择带原始表头的个人对账文件。')
         const accounts = []
         for (const [j, name] of names.entries()) {
-          const label = accountKey(name)
+          let label = accountKey(name)
+          if (detailed) {
+            if (/^(?:提现账户|充值方式|资金来源|转出方|转出银行卡)$/.test(label)) label = '转出账户'
+            if (/^(?:提现至|提现到|充值至|充值到|转入方|转入银行卡)$/.test(label)) label = '转入账户'
+          }
           if (roleOf.has(label)) accounts.push([j, label])
         }
         return { source, cols, accounts, start: i + 1 }
@@ -1092,10 +1107,103 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     const s = field(v).replace(/^'/, '').trim()
     return /^(?:0+|\d+(?:\.\d+)?e[+-]?\d+|null|N\/A)$/i.test(s) ? '' : s
   }
+  function usableOrder(v) {
+    const order=orderOf(v)
+    return /[*…•\u0000-\u001f]|\.{3,}|^(?:未知|undefined)$/i.test(order) ? '' : order
+  }
 
-  function parse(rows, sourceHint = '') {
+  function precisionOf(value, date) {
+    const raw = key(value)
+    if (value instanceof Date || /^\d{5}(?:\.\d+)?$/.test(raw))
+      return date.endsWith(' 00:00:00') ? 'day' : date.endsWith(':00') ? 'minute' : 'second'
+    if (raw.match(/:/g)?.length === 2 || /^\d{14}$/.test(raw)) return 'second'
+    return raw.includes(':') ? 'minute' : 'day'
+  }
+
+  // 只在本方付款或到账列内取尾号。保留与本机账户匹配所需的摘要，不保留号码。
+  function cardEvidence(record, methods) {
+    const priority = record.kind === 'expense' ? ['expense','shared'] :
+      record.kind === 'income' ? ['income','shared'] : ['refund','income','shared']
+    for (const role of priority) {
+      const entries = methods.filter(([label])=>roleOf.get(label) === role)
+      if (!entries.length) continue
+      if (entries.length>1 && !fundingFor(entries,record.kind)) record.accountConflict=true
+      const tails = new Set()
+      for (const [,method,raw] of entries) {
+        if (method && !cardType(method)) continue
+        const normalized = key(raw)
+        if (/对方|收单|商家|商户|信用卡|贷记卡/.test(normalized)) continue
+        const tail = normalized.match(/(?:尾号(?:为)?[:]?|\(|[*•xX]{2,}|卡)(\d{4})\)?$/)?.[1]
+        if (tail) tails.add(tail)
+      }
+      if (tails.size > 1) record.accountConflict = true
+      if (tails.size === 1 && globalThis.Matching) record.tailHash = Matching.fingerprint('card:' + [...tails][0])
+      break
+    }
+  }
+
+  // 显式启用的导入路径才增加字段，原始 CSV/XLSX 解析接口仍可独立使用。
+  function details(record,cell,methods,type,item,status,order) {
+    const state = key(status)
+    record.product = item.slice(0,120)
+    record.timePrecision = precisionOf(cell('date'),record.date)
+    const success = /^(?:成功|已到账|已转入|已转出|已收款|已入账|已收钱|已支付|已完成|已存入|已退款|已退回|已退还|部分退款|(?:交易|付款|支付|转账|收款|收钱|充值|提现|退款|到账|转入|转出|扣款)成功)(?:$|[(,])/.test(state)
+    record.status = success ? 'success' : 'unknown'
+    record.confident = success
+    record.type = record.kind
+    if (record.kind === 'refund') {
+      record.refundSuccess = success && /退款|已退还|已退回/.test(state)
+      const refund = usableOrder(cell('refund'))
+      if (order && globalThis.Matching) record.originalHash = Matching.fingerprint(order)
+      if (refund && globalThis.Matching) {
+        record.refundHash = Matching.fingerprint(refund)
+        record.orderHash = record.refundHash
+      }
+    } else if (order && globalThis.Matching) {
+      record.orderHash = Matching.fingerprint(order)
+    }
+    // 共享列的含义随流向改变，不能同时给转出与转入填同一张卡。
+    const label = type+' '+item
+    const intoBank = /提现/.test(label)
+    const destination=([k,f])=>roleOf.get(k)==='shared' && intoBank && !['余额','零钱','余额宝','零钱通'].includes(f)
+    const from = fundingFor(methods.filter(m=>!destination(m)),'expense')
+    const to = fundingFor(methods.filter(m=>roleOf.get(m[0])!=='shared'||destination(m)),'income')
+    // 普通转账记录的收款人可能是他人，不能据对方银行名称推断本人账户间流转。
+    const flow = record.kind!=='refund' && globalThis.Movements?.identify(label,
+        record.kind==='income'?'':from,record.kind==='expense'?'':to)
+    if (flow) {
+      if(!flow.toAccount&&flow.fromAccount&&/本人账户转账|同名转账|内部转账/.test(label)&&
+         /^(?:微信)?零钱通$|^(?:支付宝)?余额宝$/.test(record.merchant))flow.toAccount=fundingOf(record.merchant)
+      Object.assign(record,flow)
+      record.category='转账'
+      if (!flow.fromAccount || !flow.toAccount || flow.fromAccount===flow.toAccount) record.confident=false
+      if (flow.fromAccount && flow.fromAccount===flow.toAccount) {
+        record.toAccount=''
+        record.accountConflict=true
+      }
+      const rawFee=field(cell('fee')), rawNet=field(cell('net'))
+      const fee=rawFee ? centsOf(rawFee) : 0
+      const net=rawNet ? centsOf(rawNet) : record.cents
+      // 主金额已含手续费时按实到金额流转，手续费单列。无法解释差额时保留核对。
+      if (fee===null || net===null || !net || (net!==record.cents && net+fee!==record.cents) ||
+          /手续费|服务费/.test(label) && !rawFee && !/免手续费|免服务费/.test(label)) {
+        record.confident=false
+        record.reason='请核对手续费和实际到账金额'
+      } else if (fee) {
+        record.cents=net
+        record.feeCents=fee
+      }
+    } else if (record.kind!=='neutral') {
+      cardEvidence(record,methods)
+      const account=globalThis.Accounts?.cashKey?.(record.funding)||''
+      if (record.kind==='expense') record.fromAccount=account
+      else record.toAccount=account
+    }
+  }
+
+  function parse(rows, sourceHint = '', detailed = false) {
     if (!Array.isArray(rows)) throw new Error('无法读取账单表格。')
-    const { source, cols, accounts, start } = header(rows, sourceHint)
+    const { source, cols, accounts, start } = header(rows, sourceHint, detailed)
     const records = []
     const seen = new Map()
     let invalid = 0, skipped = 0
@@ -1107,7 +1215,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       if (aliases.date.includes(key(dateCell)) || /^(?:[-=＊*]{3,}|总计|总共|合计|共计|共\s*\d+\s*笔|收入[:：]|支出[:：]|说明[:：]|温馨提示|导出时间)/.test(dateCell)) continue
       const type = description(cell('type')), status = description(cell('status')), item = description(cell('item'))
       const kind = kindOf(key(cell('direction')), type, status, item)
-      if (kind === 'skip') { skipped++; continue }
+      if (kind === 'skip' || detailed && /未成功|未完成|待处理|待入账|待到账|待确认|暂未|将到账|未到账|已拒绝|预授权|已失效|已过期/.test(key(status))) { skipped++; continue }
       const date = dateOf(cell('date'))
       const cents = centsOf(cell('amount'))
       if (!date || !kind || cents === null) { invalid++; continue }
@@ -1119,13 +1227,17 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       let category = classify(merchant, item + ' ' + type)
       if (kind === 'income' && category === '其他') category = '收入'
 
-      const order = orderOf(cell('order'))
+      const order = !detailed ? orderOf(cell('order')) : kind==='refund' && field(cell('original'))
+        ? usableOrder(cell('original')) : usableOrder(cell('order'))
       const prefix = source === '微信' ? 'wx:' : 'ali:'
       let id
       if (order && kind !== 'refund') id = prefix + 't:' + encodeURIComponent(order)
       else {
         // 同一原单可分多次退款。缺少单号时用文件内出现次数保留同秒同额的真实多笔交易。
         const facets = order ? [order, date, cents] : [date, cents, kind, merchant, item]
+        // 两份文件可能各自只包含其中一次分次退款，不能让各自的第 1 行共享标识。
+        const refund = detailed && kind==='refund' && usableOrder(cell('refund'))
+        if (refund) facets.push(refund)
         const base = prefix + (order ? 'r:' : 'f:') + encodeURIComponent(JSON.stringify(facets))
         const ordinal = (seen.get(base) || 0) + 1
         seen.set(base, ordinal)
@@ -1137,11 +1249,13 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         const raw = field(row[index])
         if (!raw) continue
         // 微信对账表把同一列「支付方式」用于收支两侧，单笔付款页没有这个约定。
-        const shared = source === '微信' && kind === 'income' && label === '支付方式'
-        methods.push([shared ? '收/付款方式' : label, fundingOf(raw)])
+        const shared = source === '微信' && label === '支付方式' &&
+          (kind === 'income' || detailed && kind === 'neutral' && /提现/.test(type+' '+item))
+        methods.push([shared ? '收/付款方式' : label, fundingOf(raw), raw])
       }
       const funding = fundingFor(methods, kind)
       if (funding) record.funding = funding
+      if (detailed) details(record,cell,methods,type,item,status,order)
       records.push(record)
     }
     return { source, records, skipped, invalid }
@@ -1175,7 +1289,10 @@ const valid = x => typeof x==='string'
 function validate(a){
   if (!a || a.v!==1 || !Array.isArray(a.rows) || !Array.isArray(a.history) ||
     (a.balanceHints!==undefined&&(!Array.isArray(a.balanceHints)||!a.balanceHints.every(Accounts.validHint))) ||
-    (a.balances!==undefined&&!Accounts.validSet(a.balances)) ||
+    (a.accounts!==undefined&&!Finance.validAccounts(a.accounts)) ||
+    (a.snapshots!==undefined&&!Accounts.validSnapshots(a.snapshots,a)) ||
+    (a.balances!==undefined&&!Accounts.validSet(a.balances,a)) ||
+    (a.reviewQueue!==undefined&&(!Array.isArray(a.reviewQueue)||!a.reviewQueue.every(x=>x&&valid(x.uid)&&Array.isArray(x.rows)&&x.rows.every(r=>r&&valid(r.date)&&Number.isSafeInteger(r.cents)&&valid(r.merchant))))) ||
     (a.smartCapture!==undefined && typeof a.smartCapture!=='boolean') ||
     (a.quickLimit!==undefined && (!Number.isSafeInteger(a.quickLimit)||a.quickLimit<0||a.quickLimit>1000000)) ||
     (a.scheduleEnabled!==undefined && typeof a.scheduleEnabled!=='boolean') ||
@@ -1183,7 +1300,8 @@ function validate(a){
     ['seen','consumed'].some(k=>a[k]!==undefined&&(!Array.isArray(a[k])||!a[k].every(valid))) ||
     !a.rows.every(t=> t && valid(t.id) && t.id.length && valid(t.merchant) && valid(t.note) &&
     ['微信','支付宝','银行'].includes(t.source) && Ledger.categories.includes(t.category) &&
-    (t.funding===undefined || t.funding==='' || Ledger.fundings.includes(t.funding)) &&
+    (t.funding===undefined || t.funding==='' || Ledger.fundings.includes(t.funding)||a.accounts?.some(x=>x.id===t.funding)) &&
+    (!globalThis.Finance||Finance.validRow(t,a)) &&
     ['expense','income','neutral','refund'].includes(t.kind) && Number.isSafeInteger(t.cents) && t.cents>0 &&
     valid(t.date) && /^\d{4}-(0[1-9]|1[0-2])-([0-2]\d|3[01]) [0-2]\d:[0-5]\d:[0-5]\d$/.test(t.date) &&
     validDate(t.date) && (!t.batch || valid(t.batch))) ||
@@ -1743,7 +1861,15 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
     let ali = /^支付宝\s*(?:全部)?(?:账单|交易|收支明细|我的账单|$)/m.test(body)
     if (!wx && !ali) { wx = /微信|财付通/.test(body); ali = /支付宝/.test(body) }
     if (!wx && !ali) { wx = /零钱通/.test(body); ali = /花呗|余额宝/.test(body) }
-    const source = wx === ali ? '' : wx ? '微信' : '支付宝'
+    // 仅限银行流水表头。摘要里出现“微信支付”“支付宝”不改变流水所属渠道。
+    const header=body.split('\n').slice(0,4).map(s=>s.replace(/\s/g,''))
+    const bankHeader=header.slice(0,2).find(x=>/^(?:中国)?(?:农业银行|工商银行|农行|工行)(?:手机银行|掌上银行)?(?:交易明细|收支明细|交易记录|借记卡|储蓄卡)?$/.test(x))
+    const issuers=new Set(header.flatMap(s=>/工商银行|工行/.test(s)?['工商银行']:/农业银行|农行/.test(s)?['农业银行']:[]))
+    const statement=bankHeader&&issuers.size===1&&header.some(x=>/(?:交易明细|收支明细|交易记录)$/.test(x))&&
+      !/收单机构|商户开户行|支付方式|付款方式|信用卡|贷记卡|可用额度|全部账户|所有账户|多卡|^微信(?:支付)?\n|^支付宝\n/m.test(body)
+    const deposit=statement&&header.some(s=>/^(?:(?:中国)?(?:农业银行|工商银行|农行|工行))?(?:借记卡|储蓄卡)(?:\D*\d{4}\)?)?$/.test(s))
+      ?(/农业银行|农行/.test(bankHeader)?'农业银行':'工商银行'):''
+    const source = statement ? '银行' : wx === ali ? '' : wx ? '微信' : '支付宝'
     const words = layout(body, now)
     const lines = []
     let cashLines = 0, afterSummary = false
@@ -1794,6 +1920,9 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
     if (cashLines < 2 && !(cashLines === 1 && (title.test(body)||title.test(body.replace(/\s/g,''))) &&
        (source || lines.some(row => row?.length === 3)))) throw new Error(invalid)
     const rows = candidates(lines, source)
+    if(deposit)for(const r of rows){
+      if(!r.funding&&!r.unsigned&&header.slice(0,3).some(s=>/借记卡|储蓄卡/.test(s)))r.funding=deposit
+    }
     if (!rows.length) throw new Error(invalid)
     return { source, rows, skipped: cashLines - rows.length }
   }
@@ -2110,137 +2239,322 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
 })()
 
 ;
-// 余额是某个时间点的存量，收支是流水。仅用余额时间之后的已记流水推算，不累计多次截图。
+// 快照是观测值，账户余额是按指定截止时点重放流水的结果。差额只提示，不写平账流水。
 ;(()=>{
   'use strict'
   const common=['零钱','余额','农业银行','工商银行']
   const wallets=['零钱','余额','零钱通','余额宝']
-  const label=f=>({'零钱':'微信零钱','余额':'支付宝余额','零钱通':'微信零钱通','余额宝':'支付宝余额宝'})[f]||f||'未标明'
-  // 同一银行的一张储蓄卡可以通过微信和支付宝付款。信用账户不计入现金余额。
+  const custom=f=>typeof f==='string'&&/^custom:[a-z0-9-]{1,64}$/.test(f)
+  const label=(f,book)=>book?.accounts?.find(a=>a.id===f)?.name||
+    ({'零钱':'微信零钱','余额':'支付宝余额','零钱通':'微信零钱通','余额宝':'支付宝余额宝'})[f]||f||'未标明'
+  // 银行卡绑定的支付平台不决定实际扣款账户。信用账户不计入现金余额。
   function key(f){
     const bank=Ledger.bankOf(f)
     return bank&&Ledger.cardType(f)!=='信用卡'?bank:f||''
   }
-  const cashKey=f=>wallets.includes(f)||!!Ledger.bankOf(f)&&Ledger.cardType(f)!=='信用卡'?key(f):''
+  const cashKey=f=>wallets.includes(f)||custom(f)||!!Ledger.bankOf(f)&&Ledger.cardType(f)!=='信用卡'?key(f):''
   const all=[...new Set([...common,...wallets,...Ledger.fundings.map(cashKey).filter(Boolean)])]
   const pad=n=>String(n).padStart(2,'0')
   const stamp=d=>[d.getFullYear(),pad(d.getMonth()+1),pad(d.getDate())].join('-')+' '+[d.getHours(),d.getMinutes(),d.getSeconds()].map(pad).join(':')
-  function valid(x){
-    return x&&all.includes(x.funding)&&Number.isSafeInteger(x.cents)&&x.cents>=0&&x.cents<=999999999999&&
+  const reliable=s=>s.timePrecision==='estimated'?s.trustedTime===true:s.trustedTime!==false
+  function valid(x,book){
+    return x&&(all.includes(x.funding)||custom(x.funding)&&book?.accounts?.some(a=>a.id===x.funding))&&
+      Number.isSafeInteger(x.cents)&&x.cents>=0&&x.cents<=999999999999&&
       typeof x.date==='string'&&/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(x.date)&&BookSchema.validDate(x.date)&&
       ['estimated','second','minute','day'].includes(x.timePrecision)&&
+      (x.trustedTime===undefined||typeof x.trustedTime==='boolean')&&
       (x.anchorId===undefined||typeof x.anchorId==='string'&&x.anchorId.length>0&&x.anchorId.length<=256)&&
       (!x.photoKey||/^[a-f0-9]{64}-\d{1,4}$/.test(x.photoKey))
   }
-  function validSet(rows){
-    return Array.isArray(rows)&&rows.every(x=>valid(x)&&(!x.previous||valid(x.previous)&&x.previous.funding===x.funding))&&
-      new Set(rows.map(x=>x.funding)).size===rows.length
+  function validSet(rows,book){
+    if(!Array.isArray(rows))return false
+    const seen=new Set()
+    for(const row of rows){
+      if(!row)return false
+      for(let x=row;x;x=x.previous){
+        if(seen.has(x)||!valid(x,book)||x.funding!==row.funding)return false
+        seen.add(x)
+      }
+    }
+    return new Set(rows.map(x=>x.funding)).size===rows.length
   }
+  function validSnapshots(rows,book){
+    const dates=new Set(),photos=new Set(),anchors=new Set()
+    return Array.isArray(rows)&&rows.every(x=>{
+      if(!valid(x,book)||x.previous!==undefined||x.correction!==undefined&&x.correction!==true)return false
+      const id=x.funding+'|'+x.date
+      if(!x.correction&&dates.has(id)||x.photoKey&&photos.has(x.photoKey)||x.anchorId&&anchors.has(x.anchorId))return false
+      dates.add(id)
+      if(x.photoKey)photos.add(x.photoKey)
+      if(x.anchorId)anchors.add(x.anchorId)
+      return true
+    })
+  }
+  // 原图、OCR 文本、卡号和界面临时字段都不进入快照。
+  function snapshot(x){
+    return {funding:cashKey(x.funding),cents:x.cents,date:x.date,timePrecision:x.timePrecision||'estimated',
+      trustedTime:x.timePrecision&&x.timePrecision!=='estimated'?x.trustedTime!==false:x.trustedTime===true,
+      ...(x.photoKey?{photoKey:x.photoKey}:{}),...(x.anchorId?{anchorId:x.anchorId}:{})}
+  }
+  function history(book){
+    if(book.snapshots?.length)return book.snapshots
+    const rows=[]
+    for(const b of book.balances||[]){
+      const chain=[]
+      for(let x=b;x;x=x.previous)chain.push({...snapshot(x),...(x.previous?.date>=x.date?{correction:true}:{})})
+      rows.push(...chain.reverse())
+    }
+    return rows
+  }
+  // 手动更正可以撤销。更正时间之后的旧读数留在原始历史，防止再次导图时复活。
+  function timelines(snapshots){
+    const groups=new Map(),replaced=new Map()
+    for(const x of snapshots){
+      const rows=groups.get(x.funding)||[]
+      if(x.correction){
+        const before=rows.filter(s=>s.date>=x.date)
+        if(before.length)replaced.set(x,before.reduce((a,b)=>a.date>b.date?a:b))
+        groups.set(x.funding,rows.filter(s=>s.date<x.date).concat(x))
+      }else{
+        rows.push(x)
+        groups.set(x.funding,rows)
+      }
+    }
+    for(const list of groups.values())list.sort((a,b)=>a.date.localeCompare(b.date))
+    return {groups,replaced}
+  }
+  function balanceView(snapshot){
+    const {correction,trustedTime,...row}=snapshot
+    if(row.timePrecision==='estimated'||trustedTime===false)row.trustedTime=trustedTime===true
+    return row
+  }
+  function rebuild(book,snapshots){
+    const {groups,replaced}=timelines(snapshots)
+    const previous=new Map((book.balances||[]).map(s=>[s.funding,s]))
+    const balances=[]
+    for(const [f,list] of groups){
+      const last=list.at(-1),prior=replaced.get(last)||list.at(-2)
+      const view=balanceView(last)
+      if(prior)view.previous=balanceView(prior)
+      // 旧版导入结果按引用判断哪些账户改变了。
+      const old=previous.get(f)
+      balances.push(old&&JSON.stringify(old)===JSON.stringify(view)?old:view)
+    }
+    return {...book,snapshots,balances}
+  }
+  function migrate(book){
+    if(!book.balances&&!book.snapshots)return {...book}
+    const snapshots=history(book).map(s=>({...snapshot(s),...(s.correction?{correction:true}:{})}))
+    return rebuild(book,snapshots)
+  }
+  function revert(book,funding,undo){
+    const rows=history(book),latest=timelines(rows).groups.get(funding)?.at(-1)
+    if(!latest)return book
+    return rebuild(book,rows.filter(r=>undo?r!==latest:r.funding!==funding))
+  }
+  function records(book,funding){
+    const rows=history(book)
+    const active=new Set(timelines(rows).groups.get(funding))
+    return rows.map((x,index)=>({...x,index,superseded:!active.has(x)})).filter(x=>x.funding===funding)
+      .sort((a,b)=>b.date.localeCompare(a.date)||b.index-a.index)
+  }
+  function removeSnapshot(book,index){
+    const rows=history(book)
+    return rows[index]?rebuild(book,rows.filter((_,i)=>i!==index)):book
+  }
+
+  const internal=r=>r.kind==='neutral'&&['transfer','recharge','withdrawal'].includes(r.type)
+  const account=r=>key((r.kind==='expense'?r.fromAccount:r.toAccount)||r.funding)
   function summary(rows){
     const groups=new Map()
     for(const r of rows){
       if(r.kind==='neutral')continue
-      const f=key(r.funding)
+      const f=account(r)
       const g=groups.get(f)||{funding:f,income:0,expense:0,refund:0,n:0}
       g[r.kind]+=r.cents;g.n++;groups.set(f,g)
     }
     return [...groups.values()]
   }
-  function report(book,now=new Date()){
-    const until=stamp(now),map=new Map()
-    for(const b of book.balances||[])map.set(b.funding,{...b,value:b.cents,income:0,expense:0,refund:0,uncertain:0})
-    let unknown=0
-    for(const r of book.rows){
-      if(r.kind==='neutral'||r.date>until)continue
-      const f=cashKey(r.funding)
-      if(!f){
-        if(!r.funding||['组合支付','储蓄卡','银行卡'].includes(r.funding))unknown++
-        continue
-      }
-      const acct=map.get(f)
-      if(!acct||acct.anchorId&&acct.anchorId===r.id)continue
-      const dayOnly=r.timePrecision==='day'||r.timePrecision==='unknown'||!r.timePrecision&&r.date.endsWith(' 00:00:00')
-      const precision=dayOnly||acct.timePrecision==='day'?10:r.timePrecision==='minute'||acct.timePrecision==='minute'||
-        !r.timePrecision&&r.date.endsWith(':00')?16:19
-      const a=acct.date.slice(0,precision),t=r.date.slice(0,precision)
-      if(t===a){acct.uncertain++;continue}
-      if(t<a)continue
-      acct[r.kind]+=r.cents
-      acct.value+=r.kind==='expense'?-r.cents:r.cents
-    }
-    const list=[...map.values()]
-    const sum=list.reduce((n,r)=>n+r.value,0)
-    return {list,sum,unknown,uncertain:list.reduce((n,r)=>n+r.uncertain,0)}
+  function precision(r){
+    if(r.timePrecision==='day'||r.timePrecision==='unknown'||!r.timePrecision&&r.date.endsWith(' 00:00:00'))return 10
+    if(r.timePrecision==='minute'||!r.timePrecision&&r.date.endsWith(':00'))return 16
+    return 19
   }
-  // 一次保存同一账户最多一个余额，较早或重复的快照不能覆盖新值。手动校准可明确替换旧记录。
-  function apply(book,items,now=new Date(),manual=false){
-    const values=new Map((book.balances||[]).map(x=>[x.funding,x]))
-    const seen=new Set(),updates=[]
-    let duplicate=0,skipped=0
-    for(const entry of items){
-      const {cents,date,timePrecision='estimated',photoKey}=entry,funding=cashKey(entry.funding)
-      const item={funding,cents,date,timePrecision,...(photoKey?{photoKey}:{}),...(entry.anchorId?{anchorId:entry.anchorId}:{})}
-      if(!valid(item)||date>stamp(now)||seen.has(funding)){skipped++;continue}
-      seen.add(funding)
-      const old=values.get(funding)
-      if(old){
-        if(!manual&&photoKey&&[old.photoKey,old.previous?.photoKey].includes(photoKey)||
-           old.date===date&&old.cents===cents){duplicate++;continue}
-        if(!manual&&old.date>=date){skipped++;continue}
-        const {previous,...prev}=old
-        item.previous=prev
-      }
-      values.set(funding,item)
-      updates.push(item)
-    }
-    const next=updates.length?BookSchema.validate({...book,balances:[...values.values()]}):book
-    return {book:next,updates,duplicate,skipped}
+  function compare(row,b){
+    const n=Math.min(precision(row),precision(b))
+    return row.date.slice(0,n).localeCompare(b.date.slice(0,n))
   }
-  // 一次多选只用每个账户最新的一张。相同时间、不同金额需要选一张，不能按文件顺序猜。
-  function plan(book,items,now=new Date()){
-    const groups=new Map(),auto=[],review=[]
-    let skipped=0
-    const old=new Map((book.balances||[]).map(r=>[r.funding,r]))
-    for(const row of items){
-      const f=cashKey(row.funding),b=old.get(f)
-      if(!f){review.push(row);continue}
-      if(b&&(row.date<b.date||row.date===b.date&&row.cents===b.cents||
-        row.photoKey&&[b.photoKey,b.previous?.photoKey].includes(row.photoKey))){skipped++;continue}
+  // 费用由独立的支出记录扣减。内部本金不算收支，按两端各自的快照时间独立重放。
+  function movements(rows,until){
+    const groups=new Map(),unknown=[]
+    function add(f,r,kind,sign){
       if(!groups.has(f))groups.set(f,[])
-      groups.get(f).push(row)
+      groups.get(f).push({r,kind,delta:r.cents*sign})
     }
-    for(const [f,group] of groups){
-      const sorted=group.sort((a,b)=>b.date.localeCompare(a.date))
-      const first=sorted[0],last=old.get(f)
-      const top=sorted.filter(r=>r.date===first.date)
-      const conflict=new Set(top.map(r=>r.cents)).size>1
-      const unclear=!!first.needsReview||first.date>stamp(now)||first.date===last?.date||
-        first.timePrecision==='estimated'&&(!first.trustedTime&&(!!last||group.length>1))
-      if(conflict||unclear||book.smartCapture===false)review.push(...sorted)
-      else{auto.push(first);skipped+=sorted.length-1}
+    for(const r of rows){
+      if(r.date>until)continue
+      if(internal(r)){
+        const from=cashKey(r.fromAccount||r.funding),to=cashKey(r.toAccount)
+        if(!from||!to){unknown.push(r);continue}
+        if(from===to)continue
+        add(from,r,'transferOut',-1)
+        add(to,r,'transferIn',1)
+      }else if(r.kind!=='neutral'){
+        const f=account(r)
+        if(cashKey(f))add(f,r,r.kind,r.kind==='expense'?-1:1)
+        else if(!f||['组合支付','储蓄卡','银行卡'].includes(f))unknown.push(r)
+      }
     }
-    return {auto,review,skipped}
+    return {groups,unknown}
+  }
+  function difference(previous,next,window,unknown){
+    const {value:expected,uncertain,rows}=window,actual=next.cents,delta=actual-expected
+    const reasons=[],seen=new Set()
+    let duplicate=false,transfer=false,refund=false
+    for(const {r,kind,delta:change} of rows){
+      const id=[r.date.slice(0,16),kind,r.merchant||'',r.cents].join('|')
+      if(seen.has(id)&&change===-delta)duplicate=true
+      seen.add(id)
+      if(internal(r)&&r.cents===Math.abs(delta))transfer=true
+      if((kind==='refund'||delta>0&&kind==='expense')&&r.cents===Math.abs(delta))refund=true
+    }
+    const unmatched=unknown.filter(r=>r.date>=previous.date&&r.date<=next.date&&r.cents===Math.abs(delta))
+    if(uncertain)reasons.push('交易与快照时间重叠')
+    if(unmatched.length)reasons.push('同金额流水未明确账户')
+    if(duplicate)reasons.push('可能重复记账')
+    if(transfer||unmatched.some(internal))reasons.push('核对内部转账')
+    if(refund)reasons.push('核对退款')
+    if(!reliable(previous)||!reliable(next))reasons.push('快照时间待核对')
+    if(!reasons.length)reasons.push(delta>0?'可能遗漏收入、转入或退款':'可能遗漏支出或转出')
+    if(previous.photoKey||next.photoKey)reasons.push('核对截图识别金额')
+    return {funding:next.funding,fromDate:previous.date,date:next.date,actual,expected,delta,reason:reasons.join('、'),reasons}
+  }
+  function report(book,now=new Date(),historical=false){
+    const until=stamp(now),snapshots=history(book),eligible=snapshots.filter(x=>x.date<=until&&(!historical||reliable(x)))
+    const {groups,replaced}=timelines(eligible)
+    const flows=movements(book.rows,until),list=[],discrepancies=[]
+    const used=new Set([...snapshots.map(s=>s.funding),...flows.groups.keys()])
+    const missing=[...used].filter(f=>!groups.has(f))
+    for(const [f,points] of groups){
+      const last=points.at(-1),prior=replaced.get(last)||points.at(-2)
+      const acct={...balanceView(last),...(prior?{previous:balanceView(prior)}:{}),
+        value:last.cents,income:0,expense:0,refund:0,transferIn:0,transferOut:0,uncertain:0,estimated:!reliable(last)}
+      const windows=points.slice(0,-1).map(s=>({value:s.cents,uncertain:0,rows:[]}))
+      const anchors=new Map(points.map((s,i)=>[s.anchorId,i]).filter(([id])=>id))
+      for(const movement of flows.groups.get(f)||[]){
+        const {r,kind,delta}=movement
+        const related=anchors.get(r.id)
+        if(related===undefined){
+          const order=compare(r,last)
+          if(order>0){acct.value+=delta;acct[kind]+=r.cents;continue}
+          if(order===0)acct.uncertain++
+        }
+        if(!windows.length)continue
+        // 找到流水之后的第一份快照。交易后余额已经包含关联流水，只在前一个区间核算一次。
+        let hi=related??points.length,lo=0
+        if(related===undefined)while(lo<hi){
+          const mid=(lo+hi)>>1
+          if(points[mid].date<r.date)lo=mid+1
+          else hi=mid
+        }
+        if(!hi||hi>=points.length)continue
+        const segment=windows[hi-1]
+        if(compare(r,points[hi-1])<=0||related===undefined&&compare(r,points[hi])===0){segment.uncertain++;continue}
+        segment.value+=delta
+        segment.rows.push(movement)
+      }
+      for(const [i,w] of windows.entries()){
+        if(w.value!==points[i+1].cents)discrepancies.push(difference(points[i],points[i+1],w,flows.unknown))
+      }
+      list.push(acct)
+    }
+    discrepancies.sort((a,b)=>b.date.localeCompare(a.date))
+    return {list,sum:list.reduce((n,r)=>n+r.value,0),unknown:flows.unknown.length,
+      uncertain:list.reduce((n,r)=>n+r.uncertain,0),missing,discrepancies}
   }
 
-  // 仅把已经入账、账户一致的流水所附交易后余额作为新起点，防止二次扣款。
+  function duplicate(rows,x){
+    return rows.some(s=>x.photoKey&&x.photoKey===s.photoKey||x.anchorId&&x.anchorId===s.anchorId||
+      s.funding===x.funding&&s.date===x.date&&s.cents===x.cents)
+  }
+  // 批量补录按时间保存历史，新旧截图的选择顺序不改变当前值。
+  function apply(book,items,now=new Date(),manual=false){
+    const existing=history(book),records=[...existing],latest=timelines(existing).groups
+    const until=stamp(now),changed=new Set()
+    const counts=new Map()
+    for(const r of items){
+      const f=cashKey(r.funding)
+      counts.set(f,(counts.get(f)||0)+1)
+    }
+    let repeated=0,skipped=0
+    for(const entry of items){
+      const item=snapshot(entry)
+      const {funding:f,date}=item
+      if(!valid(item,book)||date>until){skipped++;continue}
+      const last=latest.get(f)?.at(-1)
+      const correct=manual&&entry.pic==null&&!entry.photoKey&&!entry.hint&&!item.anchorId&&item.timePrecision==='second'&&last&&date<=last.date
+      if(duplicate(records,item)&&(!correct||last.date===date&&last.cents===item.cents&&reliable(last))){repeated++;continue}
+      if(!correct&&records.some(s=>s.funding===f&&s.date===date)){skipped++;continue}
+      if(!manual&&(!reliable(item)&&(last||counts.get(f)>1)||entry.needsReview)){skipped++;continue}
+      if(correct)item.correction=true
+      records.push(item)
+      if(!last||correct||date>last.date)changed.add(f)
+    }
+    const next=records.length>existing.length?BookSchema.validate(rebuild(book,records)):book
+    const updates=(next.balances||[]).filter(x=>changed.has(x.funding))
+    return {book:next,updates,duplicate:repeated,skipped,archived:records.length-existing.length-updates.length}
+  }
+  // auto 仅包含每个账户最新的快照，history 是可单独回填的早期读数。
+  function plan(book,items,now=new Date()){
+    const current=history(book),until=stamp(now)
+    const groups=new Map(),auto=[],review=[],archive=[]
+    let skipped=0
+    const old=timelines(current).groups
+    for(const row of items){
+      const x=snapshot(row),f=x.funding
+      if(!valid(x,book)){review.push(row);continue}
+      if(duplicate(current,x)){skipped++;continue}
+      if(!groups.has(f))groups.set(f,[])
+      const group=groups.get(f)
+      if(duplicate(group.map(snapshot),x)){skipped++;continue}
+      group.push(row)
+    }
+    for(const [f,group] of groups){
+      const last=old.get(f)?.at(-1)
+      const sorted=group.sort((a,b)=>b.date.localeCompare(a.date))
+      let selected=false
+      for(const row of sorted){
+        const x=snapshot(row)
+        const conflict=sorted.some(r=>r.date===row.date&&r.cents!==row.cents)||
+          current.some(r=>r.funding===f&&r.date===row.date)
+        if(conflict||row.needsReview||x.date>until||book.smartCapture===false||
+          !reliable(x)&&(!!last||group.length>1)){review.push(row);continue}
+        if(!selected&&(!last||row.date>last.date)){
+          auto.push(row)
+          selected=true
+        }else{
+          archive.push(row)
+          skipped++
+        }
+      }
+    }
+    return {auto,review,skipped,history:archive}
+  }
+
+  // 已确认流水的交易后余额与交易同一时点，锚定记录不参与二次加减。
   function syncAfter(book,items,now=new Date()){
     const candidates=[]
     for(const {row,snapshot} of items){
-      if(!snapshot||!row||snapshot.funding!==cashKey(row.funding)||snapshot.date>stamp(now)||snapshot.date.slice(0,16)!==row.date.slice(0,16))continue
+      if(!snapshot||!row||snapshot.funding!==cashKey(account(row))||snapshot.date>stamp(now)||snapshot.date.slice(0,16)!==row.date.slice(0,16))continue
       if(row.timePrecision==='second'&&snapshot.timePrecision==='second'&&row.date!==snapshot.date)continue
       candidates.push({...snapshot,anchorId:row.id})
     }
-    return apply(book,plan(book,candidates,now).auto,now)
+    const p=plan(book,candidates,now)
+    return apply(book,[...p.auto,...p.history],now)
   }
   function detach(book,remove){
-    if(!book.balances?.some(r=>remove.has(r.anchorId)||remove.has(r.previous?.anchorId)))return book
-    const balances=book.balances.flatMap(r=>{
-      const {previous,...current}=r
-      const keep=previous&&!remove.has(previous.anchorId)
-      if(remove.has(current.anchorId))return keep?[previous]:[]
-      return [keep?r:current]
-    })
-    return {...book,balances}
+    const records=history(book),kept=records.filter(x=>!x.anchorId||!remove.has(x.anchorId))
+    return records.length===kept.length?book:rebuild(book,kept)
   }
   function live(book,text,now=new Date()){
     const parsed=Balances.parse(text,now,true)
@@ -2248,11 +2562,21 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
       if(Balances.isAccountScreen(text))throw Error('已识别到账户页，请显示余额后再试。')
       return null
     }
+    const current=history(book)
     const items=parsed.items.filter(r=>cashKey(r.funding)&&!r.needsReview)
     const single=items.filter(r=>parsed.items.filter(x=>cashKey(x.funding)===cashKey(r.funding)).length===1)
-    const result=apply(book,single,now)
+    // 快捷指令只有 OCR 文本。时间靠调用时刻估算时，重复读取同一余额不能刷新时间或重复弹窗。
+    // 只要期间有流水改变了推算值，仍要用户确认此图的时点。
+    const latest=timelines(current).groups
+    const possible=single.filter(r=>!reliable(r)&&latest.get(cashKey(r.funding))?.at(-1)?.cents===r.cents)
+    const projected=possible.length?report(book,now).list:[]
+    const unchanged=possible.filter(r=>projected.some(a=>a.funding===cashKey(r.funding)&&a.value===r.cents))
+    const candidates=single.filter(r=>!unchanged.includes(r))
+    const check=candidates.filter(r=>!reliable(r)&&latest.has(cashKey(r.funding))&&!duplicate(current,snapshot(r)))
+    const result=apply(book,candidates.filter(r=>!check.includes(r)),now)
+    result.duplicate+=unchanged.length
     const preview=book.smartCapture===false
-    const hint=parsed.items.find(r=>(!r.funding||r.needsReview)&&r.date<=stamp(now))
+    const hint=parsed.items.find(r=>(!r.funding||r.needsReview||check.includes(r))&&r.date<=stamp(now))
     if(hint){
       const {date,cents,timePrecision}=hint
       const suggested=cashKey(hint.funding)
@@ -2265,7 +2589,8 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
     result.skipped+=(parsed.skipped||0)+parsed.items.length-single.length
     return {...result,status:'balances',preview,report:report(result.book,now),book:preview?book:result.book}
   }
-  globalThis.Accounts=Object.freeze({common,all,key,cashKey,label,validSet,validHint:x=>valid({...x,funding:x?.suggested??'零钱'}),report,summary,apply,plan,syncAfter,detach,live,stamp})
+  globalThis.Accounts=Object.freeze({common,all,key,cashKey,label,validSet,validSnapshots,migrate,revert,records,removeSnapshot,
+    validHint:x=>valid({...x,funding:x?.suggested??'零钱'}),report,summary,apply,plan,syncAfter,detach,live,stamp})
 })()
 
 ;
@@ -3042,25 +3367,57 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
   const fresh = () => ({ state: 'new', hit: null, reason: '' })
   const result = (state, hit, reason) => ({ state, hit, reason })
 
-  function orderOf(row, prefix) {
-    // 退款常会复用原交易单号，不能拿它来合并分次退款。
-    if (row.kind === 'refund') return ''
-    const id = text(row.id)
-    let order = text(row.order)
-    if (id.startsWith(prefix + 't:')) {
-      try { order = decodeURIComponent(id.slice(prefix.length + 2)) } catch { return '' }
-    }
-    order = order.normalize('NFKC').trim()
+  const prefixOf = source => source === '微信' ? 'wx:' : source === '支付宝' ? 'ali:' : source === '银行' ? 'bank:' : ''
+  const asList = a => Array.isArray(a) ? a : []
+  const validHash = s => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s)
+  const unique = values => [...new Set(values)]
+  const channels = row => unique([row.source,...asList(row.channels)].filter(prefixOf))
+  function canonical(value) {
+    const order = text(value).normalize('NFKC').trim()
     if (!order || /^(?:0+|[-/]+|无|未知|null|undefined|N\/A|\d+(?:\.\d+)?e[+-]?\d+)$/i.test(order) ||
-        /[*…•\u0000-\u001f]/.test(order)) return ''
-    return prefix + 't:' + order
+        /[*…•\u0000-\u001f]|\.{3,}/.test(order)) return ''
+    return order
+  }
+  // 同一单号在不同渠道的摘要相同，但查找精确订单时必须同时匹配渠道。
+  function fingerprint(value) {
+    const order = text(value).normalize('NFKC').trim()
+    if (!order) return ''
+    if (typeof sha256 === 'function') return sha256(order)
+    if (typeof require === 'function') return require('node:crypto').createHash('sha256').update(order).digest('hex')
+    return ''
+  }
+  function orders(row) {
+    // 分次退款常会复用原支付单号。只用明确的退款流水号和文件内序号查重。
+    if (row.kind === 'refund') {
+      const hash = row.refundHash===true ? row.orderHash : row.refundHash
+      return validHash(hash) ? [{source:row.source,hash}] : []
+    }
+    const refs = []
+    const push = (source,hash) => {
+      if (prefixOf(source) && hash && !refs.some(x => x.source === source && x.hash === hash)) refs.push({source,hash})
+    }
+    const stored = text(row.id).startsWith(prefixOf(row.source)+'h:') && row.id.split(':')[2]
+    if (validHash(row.orderHash)) push(row.source,row.orderHash)
+    else if (validHash(stored)) push(row.source,stored)
+    else {
+      let raw = text(row.order)
+      const prefix = prefixOf(row.source)+'t:'
+      if (text(row.id).startsWith(prefix)) {
+        try { raw = decodeURIComponent(row.id.slice(prefix.length)) } catch { raw = '' }
+      }
+      raw = canonical(raw)
+      // 旧脚本环境若未加载 SHA 库，仍允许在内存中比较旧记录，不把明文写入合并结果。
+      if (raw) push(row.source,fingerprint(raw) || 'legacy:'+raw)
+    }
+    for (const ref of asList(row.orderHashes)) if (validHash(ref?.hash)) push(ref.source,ref.hash)
+    return refs
   }
 
   function merchantOf(row) {
     // 商品、用途、分类及备注均不能补作商户证据。只去掉收款渠道、字段名和排版符号。
     let name = text(row.merchant).normalize('NFKC').toLowerCase()
       .replace(/[\s\u200b-\u200f\ufeff]/g, '').replace(/[−–—﹣]/g, '-')
-    const prefix = /^(?:(?:微信支付|财付通|支付宝|支付宝支付|微信|商户消费|商家消费|扫码支付|扫码付款|扫二维码付款|二维码付款|二维码收款|特约商户|商户名称|商家名称|商户全称|收款方|交易对方|消费|付款|支付)[-:·_/]+|(?:支付给|付款给|收款商户)[:\-]?|(?:微信支付|财付通|支付宝)\*)/
+    const prefix = /^(?:(?:微信支付|财付通|支付宝|支付宝支付|微信|商户消费|商家消费|扫码支付|扫码付款|扫二维码付款|二维码付款|二维码收款|特约商户|商户名称|商家名称|商户全称|收款方|交易对方|消费|付款|支付|快捷支付|银联在线支付|银联|pos消费)[-:·_/*]+|(?:支付给|付款给|收款商户)[:\-]?)/
     for (let i = 0; i < 3 && prefix.test(name); i++) name = name.replace(prefix, '')
     name = name.replace(/^向(.+)付款$/, '$1')
       .replace(/^luckincoffee[-·]?瑞幸咖啡/, '瑞幸咖啡').replace(/^starbucks[-·]?星巴克/, '星巴克')
@@ -3092,8 +3449,9 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
   }
 
   function payment(row) {
-    const raw = text(row.funding)
+    const raw = text(row.funding) || text(row.kind==='expense'?row.fromAccount:row.toAccount)
     if (!raw) return null
+    if (raw.startsWith('custom:')) return {account:raw,type:raw}
     const ledger = globalThis.Ledger
     const f = ledger?.fundingOf ? ledger.fundingOf(raw) : raw
     if (!f || f === '组合支付') return null
@@ -3110,107 +3468,522 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
     return a.type !== b.type
   }
 
+  const generic = /^(?:银行|支付宝|微信(?:支付)?|银行卡)?(?:收款|入账|到账|转账收入|转账到账|工资|工资收入|薪资|代发工资|利息|活期结息|结息|消费扣款|快捷支付|动账通知|资金变动|商户扣款|pos消费|网联支付|支付交易)$/
+  const settled = row => !text(row.status) || /^(?:success|confirmed|completed|paid|交易成功|付款成功|支付成功|入账成功|转账成功|退款成功|已完成|成功)$/i.test(text(row.status))
+  const route = r => r.kind === 'neutral' && r.fromAccount && r.toAccount && r.fromAccount !== r.toAccount
+     ? [r.fromAccount,r.toAccount].join('→') : ''
+  const distinctRoute = (a,b) => !!(route(a) && route(b) && route(a) !== route(b))
+  const accountConflict = (a,b) => a.accountConflict || b.accountConflict ||
+    (validHash(a.tailHash) && validHash(b.tailHash) && a.tailHash!==b.tailHash)
   function describe(row) {
-    const prefix = row?.source === '微信' ? 'wx:' : row?.source === '支付宝' ? 'ali:' : row?.source === '银行' ? 'bank:' : ''
+    const prefix = prefixOf(row?.source)
     if (!prefix || !Number.isSafeInteger(row.cents) || row.cents <= 0 ||
         !['income','expense','refund','neutral'].includes(row.kind)) return null
-    const order = orderOf(row, prefix), id = text(row.id)
+    const refs = orders(row), id = text(row.id)
     // Ledger.parse 的无单号标识含文件内出现次序，不能合并两个不同序号。
-    const file = !order && id.startsWith(prefix) && /^(?:wx|ali):[fr]:.+:[1-9]\d*$/.test(id) ? id : ''
+    const file = id.startsWith(prefix) && /^(?:wx|ali|bank):[fr]:.+:[1-9]\d*$/.test(id) ? id : ''
     const time = when(row), pay = payment(row)
-    const key = time ? [prefix,row.kind,row.cents,time.day].join('|') : ''
-    const bankKey = time && pay?.account ? [pay.account,row.kind,row.cents,time.day].join('|') : ''
-    return { row, order, file, key, bankKey, time, name: merchantOf(row), pay }
+    const key = time ? [row.kind,row.cents,time.day].join('|') : ''
+    const ids = refs.map(x=>prefixOf(x.source)+(row.kind==='refund'?'refund:':'t:')+x.hash)
+    if (file) ids.push(file)
+    return { row, refs, ids, file, key, time, name: merchantOf(row), pay, channels: channels(row) }
   }
 
-  const generic = /^(?:银行|支付宝|微信(?:支付)?|银行卡)?(?:收款|入账|到账|转账收入|转账到账|工资|工资收入|薪资|代发工资|利息|活期结息|结息|消费扣款|快捷支付|动账通知|资金变动)$/
+  // 仅将无语义差异的排版和公司后缀归一。一个错字也只能触发核对，分店和编号仍有区分度。
+  function identity(name) {
+    const clean = name.replace(/[-·_.,，:()]/g,'')
+    const short = clean.replace(/(?:有限责任公司|股份有限公司|有限公司)$/,'')
+    return short.length >= 4 ? short : clean
+  }
+  function similar(left,right) {
+    const a=identity(left), b=identity(right)
+    if (Math.min(a.length,b.length)<4 || Math.abs(a.length-b.length)>1) return false
+    if (a.replace(/[^\d东西南北]/g,'')!==b.replace(/[^\d东西南北]/g,'')) return false
+    if (left.split('-').slice(1).join('-')!==right.split('-').slice(1).join('-')) return false
+    let i=0
+    while(i<a.length && a[i]===b[i])i++
+    return a.slice(i+Number(a.length>=b.length))===b.slice(i+Number(b.length>=a.length))
+  }
+
   function compare(a,b) {
     if (a.file && b.file && (a.row.kind === 'refund' ||
         a.file.slice(0,a.file.lastIndexOf(':')) === b.file.slice(0,b.file.lastIndexOf(':')))) return null
+    // 同一渠道已知单号不同，无论何时都保留两笔。银行的流水号与钱包订单号各自独立。
+    if (a.refs.some(r=>b.refs.some(s=>s.source===r.source && s.hash!==r.hash))) return null
     const p = a.time.precision, q = b.time.precision
     const dayOnly = p === 'day' || q === 'day'
     const estimated = p === 'estimated' || q === 'estimated'
-    const cross = a.row.source !== b.row.source
+    const cross = !a.channels.some(source=>b.channels.includes(source))
+    const bank = a.channels.includes('银行') || b.channels.includes('银行')
     const gap = Math.abs(a.time.seconds - b.time.seconds)
     if (!dayOnly && gap > (estimated || cross ? 300 : 60)) return null
     const check = why => result('possible', b.row, why)
-    // 银行摘要可能是渠道名或结算方，入账时刻也可能稍晚。不同系统的流水号不能互相证明。
-    if (cross && (!a.name || !b.name || a.name !== b.name || generic.test(a.name))) {
-      return check('同一银行账户有同日同额的收支，银行摘要和支付平台的交易对方需要核对。')
+    const minute = p === 'minute' || q === 'minute'
+    const same = minute ? Math.floor(a.time.seconds / 60) === Math.floor(b.time.seconds / 60) : gap === 0
+    const settledPair = settled(a.row) && settled(b.row)
+    const sharedOrder = a.refs.some(r=>b.refs.some(s=>s.hash===r.hash))
+    if (a.row.feeOf && b.row.feeOf && a.row.feeOf!==b.row.feeOf) return null
+    if (a.row.kind === 'neutral' && (route(a.row)||route(b.row))) {
+      if (distinctRoute(a.row,b.row)) return null
+      if (!route(a.row)||!route(b.row)) return check('转账信息不完整，请核对双方账户。')
+      if (!settledPair||dayOnly||estimated||!same) return check('同方向同额转账的状态或时间需要核对。')
+      return result('duplicate',b.row,'转出账户、转入账户、金额和交易时间相同。')
     }
-    if (!a.name || !b.name) return check('同平台有同额记录，商户信息不足，请核对。')
-    if (a.name !== b.name) {
-      // OCR 可能读错一个字；分钟和金额一致时让用户对照，不能自动合并不同分店。
-      if (dayOnly || estimated || Math.floor(a.time.seconds/60) !== Math.floor(b.time.seconds/60) ||
-          a.name.length < 4 || a.name.length !== b.name.length ||
-          a.name.split('-').slice(1).join('-') !== b.name.split('-').slice(1).join('-')) return null
-      let changes = 0
-      for (let i=0; i<a.name.length; i++) if (a.name[i] !== b.name[i]) {
-        if (++changes > 1 || /[\d东西南北]/.test(a.name[i]+b.name[i])) return null
-      }
-      return check('金额和时间一致，商户名称相差一个字。')
+    if (cross && (!a.pay?.account || a.pay.account !== b.pay?.account)) return null
+    // 活期结息等交易在银行流水内有确定含义，不可据此与另一渠道的泛称合并。
+    const named = a.name && b.name && (!cross || (!generic.test(a.name) && !generic.test(b.name)))
+    const sameName = named && identity(a.name)===identity(b.name)
+    if (cross && !bank) {
+      // 两钱包共用同一张卡并不罕见。仅在精确到秒、同一明确交易对方时才跨钱包归并。
+      if (a.row.kind!=='expense' && !sharedOrder && !(a.row.status && b.row.status)) return null
+      if (!sameName && !sharedOrder && !(named && similar(a.name,b.name))) return null
+      if (minute && !sharedOrder) return check('两个支付平台同分钟同额，缺少精确秒数。')
+    }
+    if (!settledPair) return check('交易状态尚未确认或不一致。')
+    if (accountConflict(a.row,b.row)) return check('账户或尾号记录有冲突，请核对。')
+    if (!sameName) {
+      if (cross && bank) return check('同一银行账户有同日同额的收支，银行摘要和支付平台的交易对方需要核对。')
+      if (!named) return check('同额记录的商户信息不足，请核对。')
+      if (sharedOrder || (!dayOnly && !estimated && same && similar(a.name,b.name)))
+        return check('同额记录的商户名称相近，请核对。')
+      return null
     }
     if (dayOnly) return check('同日同商户有同额记录，缺少准确时间。')
     if (estimated) return check('同商户有相近的同额记录，时间可能由程序补全。')
     if (incompatible(a.pay,b.pay)) return check('商户、金额和时间相近，但付款方式不同。')
     if (a.row.kind === 'refund') return check('同一笔付款可能分次退款，请核对退款流水。')
-    const minute = p === 'minute' || q === 'minute'
-    const same = minute ? Math.floor(a.time.seconds / 60) === Math.floor(b.time.seconds / 60) : gap === 0
     if (!same) return check('同商户有同额记录，但交易时间略有不同。')
-    if (cross) return result('duplicate',b.row,'银行流水和支付平台记录的账户、交易对方、方向、金额和时间一致。')
+    if (cross) return result('duplicate',b.row,'不同渠道的账户、交易对方、方向、金额和时间一致。')
     return result('duplicate',b.row,minute ? '平台、商户、收支、金额相同，交易时间在同一分钟。' :
       '平台、商户、收支、金额和交易时间都相同。')
   }
 
+  // 只在调用方已确定重复时更新。保留原记录 id、批次、分类、备注以及用户已细化的付款方式。
+  function enrich(hit,incoming) {
+    if (!hit || !incoming || hit.cents !== incoming.cents || hit.kind !== incoming.kind || accountConflict(hit,incoming) ||
+        !settled(hit) || !settled(incoming) || distinctRoute(hit,incoming)) return null
+    const patch = {}
+    const before = channels(hit), sources = unique([...before,...channels(incoming)])
+    if (sources.length > before.length) patch.channels = sources
+    const refs = orders(hit).filter(r=>validHash(r.hash))
+    const oldCount = refs.length
+    for (const ref of orders(incoming)) {
+      if (!validHash(ref.hash)) continue
+      const old = refs.find(r=>r.source===ref.source)
+      if (old && old.hash!==ref.hash) return null
+      if (!old) refs.push(ref)
+    }
+    if (refs.length > oldCount) {
+      const primary = refs.find(r=>r.source===hit.source)
+      if (primary) {
+        patch.orderHash = primary.hash
+        if (hit.kind==='refund') patch.refundHash = primary.hash
+      }
+      if (refs.length>1 || !primary || hit.orderHashes) patch.orderHashes = refs
+    }
+    const keys = r => unique([r.photoKey,...asList(r.photoKeys)].filter(k=>typeof k==='string' && /^[a-f0-9]{64}-\d{1,4}$/.test(k)))
+    const seen = keys(hit), photos = unique([...seen,...keys(incoming)])
+    if (photos.length>seen.length) {
+      if (!hit.photoKey) patch.photoKey = photos[0]
+      if (photos.length>1) patch.photoKeys = photos
+    }
+    const funding = globalThis.Ledger?.fundingUpgrade?.(hit.funding,incoming.funding) ||
+      (!hit.funding && globalThis.Finance?.custom?.(incoming.funding) ? incoming.funding : '')
+    if (funding) {
+      patch.funding = funding
+      const key = globalThis.Accounts?.cashKey?.(funding)
+      if (key && hit.kind==='expense' && !hit.fromAccount && 'fromAccount' in hit) patch.fromAccount = key
+      if (key && ['income','refund'].includes(hit.kind) && !hit.toAccount && 'toAccount' in hit) patch.toAccount = key
+      if (incoming.fundingEvidence) patch.fundingEvidence = incoming.fundingEvidence
+    }
+    if (!hit.tailHash && validHash(incoming.tailHash)) patch.tailHash = incoming.tailHash
+    const prev = when(hit), next = when(incoming), rank={day:0,estimated:1,minute:2,second:3}
+    if (prev && next && rank[next.precision]>=2 && rank[next.precision]>rank[prev.precision] &&
+        prev.day===next.day && (prev.precision!=='minute'||Math.floor(prev.seconds/60)===Math.floor(next.seconds/60))) {
+      patch.timePrecision = next.precision
+      patch.date = incoming.date.replace('T',' ').padEnd(19,':00')
+      if (hit.needsDate) patch.needsDate = false
+    }
+    const oldName = merchantOf(hit), name = merchantOf(incoming)
+    if ((!oldName || generic.test(oldName)) && name && !generic.test(name)) patch.merchant = incoming.merchant
+    if (!text(hit.product) && text(incoming.product)) patch.product = text(incoming.product)
+    if (!hit.status && incoming.status==='success') patch.status = 'success'
+    if(route(incoming)&&incoming.feeCents&&!hit.feeCents&&!hit.batch)patch.feeCents=incoming.feeCents
+    if (route(incoming) && !route(hit)) {
+      patch.fromAccount = incoming.fromAccount
+      patch.toAccount = incoming.toAccount
+      if (!hit.type && incoming.type) patch.type = incoming.type
+    }
+    return Object.keys(patch).length ? {...hit,...patch} : null
+  }
   function index(rows = []) {
-    const exact = new Map(), buckets = new Map()
-    // 双向查找银行与第三方支付，不以共用一张卡为由把微信和支付宝互相合并。
-    const banks = new Map(), platforms = new Map()
+    const exact = new Map(), buckets = new Map(), records = new Map()
+    function group(map,key) {
+      if (!map.has(key)) map.set(key,new Set())
+      return map.get(key)
+    }
     function add(row) {
+      if (records.has(row)) return
       const a = describe(row)
       if (!a) return
-      const id = a.order || a.file
-      if (id && !exact.has(id)) exact.set(id,row)
-      if (!a.key) return
-      if (a.bankKey) {
-        const channel = row.source === '银行' ? banks : platforms
-        if (!channel.has(a.bankKey)) channel.set(a.bankKey,[])
-        channel.get(a.bankKey).push(a)
-      }
-      let group = buckets.get(a.key)
-      if (!group) buckets.set(a.key,group = { numbered: [], other: [] })
-      ;(a.order ? group.numbered : group.other).push(a)
+      records.set(row,a)
+      for (const id of a.ids) group(exact,id).add(row)
+      if (a.key) group(buckets,a.key).add(a)
+    }
+    function replace(hit,improved) {
+      const prev = records.get(hit)
+      if (!prev || !improved) return
+      for (const id of prev.ids) exact.get(id).delete(hit)
+      if (prev.key) buckets.get(prev.key).delete(prev)
+      records.delete(hit)
+      add(improved)
     }
     function match(row) {
       const a = describe(row)
       if (!a) return fresh()
-      const hit = exact.get(a.order || a.file)
-      if (hit) {
-        if (hit.cents !== row.cents || hit.kind !== row.kind) return result('conflict',hit,'同一交易标识的金额或收支方向不同，请核对。')
-        return result('duplicate',hit,a.order ? '同平台的订单号、金额及收支方向相同。' : '对账文件中已出现同一笔流水。')
-      }
-      const group = buckets.get(a.key)
-      let strong, weak
-      // 两边都有明确订单号但单号不同，即便在同秒付给同一店家，也应保留两笔。
-      const candidates = group ? (a.order ? [group.other] : [group.other,group.numbered]) : []
-      const other = (row.source === '银行' ? platforms : banks).get(a.bankKey)
-      if (other) candidates.push(other)
-      for (const list of candidates) {
-        for (const b of list) {
-          const found = compare(a,b)
-          if (!found) continue
-          if (found.state === 'duplicate') {
-            if (strong && strong.hit !== found.hit) return result('possible',strong.hit,'有多笔同额、同商户的交易时间重合，请逐笔核对。')
-            strong = found
-          } else if (!weak) weak = found
+      let hit
+      for (const id of a.ids) {
+        for (const saved of exact.get(id)||[]) {
+          if (hit && hit!==saved) return result('possible',hit,'同一个交易标识关联了多条记录，请核对。')
+          hit = saved
         }
+      }
+      if (hit) {
+        if (hit.cents !== row.cents || hit.kind !== row.kind || distinctRoute(hit,row))
+          return result('conflict',hit,'同一交易标识的金额或收支方向不同，请核对。')
+        if (!settled(hit)||!settled(row)) return result('conflict',hit,'同一交易标识的交易状态需要核对。')
+        if (accountConflict(hit,row)||incompatible(payment(hit),payment(row))) return result('conflict',hit,'同一交易标识的账户或尾号记录有冲突。')
+        return result('duplicate',hit,a.refs.length ? '同平台的订单号、金额及收支方向相同。' : '对账文件中已出现同一笔流水。')
+      }
+      let strong, weak
+      for (const b of buckets.get(a.key)||[]) {
+        const found = compare(a,b)
+        if (!found) continue
+        if (found.state === 'duplicate') {
+          if (strong && strong.hit !== found.hit) return result('possible',strong.hit,'有多笔同额、同商户的交易时间重合，请逐笔核对。')
+          strong = found
+        } else if (!weak) weak = found
       }
       return strong || weak || fresh()
     }
     rows.forEach(add)
-    return { add, match }
+    return { add, replace, match }
   }
-  globalThis.Matching = Object.freeze({ index })
+  globalThis.Matching = Object.freeze({ index, fingerprint, enrich })
+})()
+
+;
+// 资金账户是本机账本的实体。支付渠道只描述交易发生在哪里，不参与推导扣款账户。
+;(()=>{
+  'use strict'
+  const defaults=['零钱','余额','农业银行','工商银行','零钱通','余额宝']
+  const moves=['transfer','recharge','withdrawal']
+  const isMove=r=>moves.includes(r.type)
+  const channels=['微信','支付宝','银行']
+  const digest=s=>Matching.fingerprint(String(s))
+  const custom=id=>typeof id==='string'&&/^custom:[a-z0-9-]{1,64}$/.test(id)
+  const known=(book,id)=>custom(id)?book.accounts?.some(x=>x.id===id):Accounts.all.includes(id)
+  const keys=book=>[...new Set([...defaults,...(book.accounts||[]).map(a=>a.id),...Accounts.all])]
+  const validHash=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s)
+  function validAccounts(items){
+    return Array.isArray(items)&&items.every(a=>a&&(custom(a.id)||Accounts.all.includes(a.id))&&
+      typeof a.name==='string'&&a.name.trim()&&a.name.length<=36&&(!a.tailHash||validHash(a.tailHash)))&&
+      new Set(items.map(a=>a.id)).size===items.length
+  }
+  function configure(book,id,name,tail){
+    const raw=String(tail||'').trim()
+    if(raw&&!/^\d{4}$/.test(raw))throw Error('只需输入四位尾号。')
+    if(!custom(id)&&!Accounts.all.includes(id))throw Error('账户无效。')
+    name=custom(id)?String(name||'').trim():Accounts.label(id)
+    if(!name||name.length>24||/\d{4}|[<>\n]/.test(name))throw Error('请填写简短的账户名，不要包含卡号。')
+    const accounts=(book.accounts||[]).filter(a=>a.id!==id)
+    const tailHash=raw?digest('card:'+raw):''
+    if(custom(id)&&(Ledger.fundingOf(name)||accounts.some(a=>a.name===name)))throw Error('该账户已经存在。')
+    if(tailHash&&accounts.some(a=>a.tailHash===tailHash))throw Error('有多个同尾号账户，不能仅按尾号匹配。')
+    return BookSchema.validate({...book,accounts:[...accounts,{id,name,...(tailHash?{tailHash}:{})}]})
+  }
+  const types=['expense','income','refund','neutral',...moves]
+  function validRow(r,book){
+    return (!r.type||types.includes(r.type)&&(isMove(r)?r.kind==='neutral':r.kind===r.type))&&
+      (!r.timePrecision||['second','minute','day','estimated','unknown'].includes(r.timePrecision))&&
+      (!r.status||['success','confirmed','unknown'].includes(r.status))&&
+      (!r.orderHash||validHash(r.orderHash))&&(!r.originalHash||validHash(r.originalHash))&&
+      (!r.orderHashes||Array.isArray(r.orderHashes)&&r.orderHashes.every(x=>x&&channels.includes(x.source)&&validHash(x.hash)))&&
+      (!r.channels||Array.isArray(r.channels)&&r.channels.every(x=>channels.includes(x)))&&
+      (!r.photoKeys||Array.isArray(r.photoKeys)&&r.photoKeys.every(x=>typeof x==='string'&&/^[a-f0-9]{64}-\d{1,4}$/.test(x)))&&
+      (!r.product||typeof r.product==='string')&&
+      (r.confidence==null||Number.isFinite(r.confidence)&&r.confidence>=0&&r.confidence<=1)&&
+      [r.fromAccount,r.toAccount].every(f=>!f||known(book,f))&&
+      (!isMove(r)||!r.fromAccount||!r.toAccount||r.fromAccount!==r.toAccount)
+  }
+  function orderHash(r){
+    if(r.orderHash)return r.orderHash
+    if(r.order&&/^[a-zA-Z0-9_-]{1,64}$/.test(r.order))return digest(r.order)
+    const m=/^(?:wx|ali|bank):t:(.+)$/.exec(r.id||'')
+    if(m)try{const id=decodeURIComponent(m[1]);if(!/[*…•]|\.{3,}/.test(id))return digest(id)}catch{}
+    return ''
+  }
+  function scrub(r){
+    const row={...r}
+    const hash=orderHash(r)
+    if(hash)row.orderHash=hash
+    if(hash&&/^(wx|ali|bank):t:/.test(r.id))row.id=r.id.split(':')[0]+':h:'+hash
+    if(!hash&&/^(wx|ali|bank):t:/.test(r.id))row.id='legacy:'+digest(r.id)
+    // 表格内的同秒同额退款可分次发生，保留行序号。
+    const file=/^((?:wx|ali|bank):[rf]:)(.+)(:\d+)$/.exec(r.id||'')
+    if(file&&!validHash(file[2])){
+      if(file[1].endsWith(':r:'))try{
+        const original=JSON.parse(decodeURIComponent(file[2]))[0]
+        if(original)row.originalHash=digest(original)
+      }catch{}
+      row.id=file[1]+digest(file[2])+file[3]
+    }
+    delete row.order
+    return row
+  }
+  function secureDraft(d){
+    const row=scrub(d)
+    if(d.rows)row.rows=d.rows.map(scrub)
+    return row
+  }
+  function fields(r){
+    if(isMove(r))return {type:r.type,kind:'neutral',fromAccount:r.fromAccount||'',toAccount:r.toAccount||'',funding:r.fromAccount||''}
+    const acct=Accounts.cashKey(r.funding)
+    return {type:r.kind,kind:r.kind,fromAccount:r.kind==='expense'?acct:'',toAccount:['refund','income'].includes(r.kind)?acct:''}
+  }
+  function record(r,input=r,via=''){
+    const timePrecision=input.timePrecision||r.timePrecision||(r.date.endsWith(' 00:00:00')?'day':
+      ['quick','inbox'].includes(r.via)?'estimated':r.date.endsWith(':00')?'minute':'second')
+    const dataSource=via||input.dataSource||r.dataSource||({quick:'快捷指令',inbox:'快捷指令',list:'截图'}[r.via]||(r.batch?'对账文件':'手动'))
+    const extra={}
+    for(const k of ['originalHash','refundHash','refundOf','tailHash','orderHash','ocrConfidence','fundingEvidence','photoKey','feeOf'])
+      if(input[k])extra[k]=input[k]
+    const raw=input.funding??r.funding??(r.kind==='expense'?input.fromAccount:input.toAccount)??''
+    const funding=Ledger.fundings.includes(raw)||custom(raw)?raw:''
+    const flow=fields({...r,...input,funding,kind:r.kind})
+    const confidence=input.confidence??input.ocrConfidence??r.confidence??(input.confident?0.95:null)
+    const hash=orderHash(input)||orderHash(r)
+    const product=String(input.product??r.product??'').slice(0,120)
+    const channels=[...new Set([...(r.channels||[]),r.source,...(input.channels||[])])]
+    return {...r,...extra,funding,...flow,product,orderHash:hash,timePrecision,confidence,
+      status:input.status||r.status||(input.confident?'success':'confirmed'),dataSource,channels}
+  }
+  function migrate(input){
+    const raw=BookSchema.validate(input)
+    const aliases=new Map()
+    const rows=raw.rows.map(r=>{
+      const item=scrub(record(r))
+      if(item.id!==r.id)aliases.set(r.id,item.id)
+      return item
+    })
+    const convert=b=>({...b,...(b.anchorId?{anchorId:aliases.get(b.anchorId)||b.anchorId}:{}),...(b.previous?{previous:convert(b.previous)}:{})})
+    const accounts=(raw.accounts||[]).slice()
+    for(const id of defaults)if(!accounts.some(a=>a.id===id))accounts.push({id,name:Accounts.label(id)})
+    for(const r of rows)for(const k of ['refundOf','feeOf'])if(aliases.has(r[k]))r[k]=aliases.get(r[k])
+    let book={...raw,modelVersion:2,accounts,rows}
+    if(aliases.size)for(const k of ['balances','snapshots'])if(book[k])book[k]=book[k].map(convert)
+    if(book.reviewQueue){
+      const seen=new Set(book.seen||[])
+      book.reviewQueue=book.reviewQueue.filter(d=>!seen.has(d.uid)).map(secureDraft)
+    }
+    return BookSchema.validate(Accounts.migrate(book))
+  }
+  // 仅解析明确属于用户的字段。不在页面全文中搜索银行，更不使用商户、收单行或支付渠道作推断。
+  function evidence(text,r){
+    const s=text.normalize('NFKC').replace(/\r/g,'').trim()
+    const out={}
+    const product=s.match(/^(?:商品说明|商品名称|商品|产品名称)[ :\t]*\n?([^\n]{1,120})$/m)?.[1]?.trim()
+    if(product&&!/(?:银行|卡号|尾号|商户全称|收单机构|订单号|\d{4,})/.test(product))out.product=product
+    const field=r.kind==='expense'?/^(?:支付方式|付款方式|扣款方式|扣款账户|付款账户|扣款卡|支付银行卡|付款银行卡)[: \t]*\n?([^\n]+)/gm:
+      /^(?:到账账户|收款账户|转入账户|入账账户|退回账户|退款去向|退款账户|退至)[: \t]*\n?([^\n]+)/gm
+    const hashes=new Set()
+    for(const m of s.matchAll(field)){
+      const v=m[1].replace(/\s/g,'')
+      if(/商户|收单|开户行|机构|信用卡|贷记卡/.test(v))continue
+      const tail=v.match(/(?:尾号[:为]?|\(|[*•]{2,}|卡)(\d{4})(?:\)|$)/)?.[1]
+      if(tail)hashes.add(digest('card:'+tail))
+    }
+    if(hashes.size===1)out.tailHash=[...hashes][0]
+    if(hashes.size>1)out.accountConflict=true
+    if(r.kind==='refund'){
+      const original=s.match(/^原(?:支付|消费|交易|商户)?(?:订单号|交易单号|单号|交易号)[: \t]*([a-zA-Z0-9_-]{6,64})$/m)?.[1]
+      if(original)out.originalHash=digest(original)
+      const refund=s.match(/^退款(?:订单号|交易单号|单号|交易号)[: \t]*([a-zA-Z0-9_-]{6,64})$/m)?.[1]
+      if(refund)out.refundHash=out.orderHash=digest(refund)
+      out.refundSuccess=/退款成功|退款到账|已退回|退款入账/.test(s)&&!/退款中|处理中|退款失败/.test(s)
+      out.returnOriginal=/原路退回|退回原支付账户|原支付方式/.test(s)
+    }
+    return out
+  }
+  function refundLink(book,r){
+    if(r.kind!=='refund')return
+    if(r.originalHash&&book.rows.some(x=>x.kind==='expense'&&[orderHash(x),...(x.orderHashes||[]).map(y=>y.hash)].includes(r.originalHash)&&(x.cents<r.cents||x.date>r.date)))r.refundConflict=true
+    const items=book.rows.filter(x=>x.kind==='expense'&&!x.feeOf&&x.cents>=r.cents&&x.date<=r.date&&
+      (r.originalHash?[orderHash(x),...(x.orderHashes||[]).map(y=>y.hash)].includes(r.originalHash):
+       r.merchant&&r.merchant===x.merchant&&x.cents===r.cents&&r.source===x.source&&
+       (!r.funding||Accounts.cashKey(x.funding)===Accounts.cashKey(r.funding))))
+    if(items.length!==1)return
+    const original=items[0]
+    r.refundOf=original.id
+    if(!r.funding&&r.returnOriginal&&r.originalHash)r.funding=original.funding
+    const total=book.rows.filter(x=>x!==r&&x.kind==='refund'&&x.refundOf===original.id).reduce((n,x)=>n+x.cents,0)
+    if(total+r.cents>original.cents)r.refundConflict=true
+  }
+  const active=f=>!!Accounts.cashKey(f)||Ledger.cardType(f)==='信用卡'&&!!Ledger.bankOf(f)||['花呗','亲情卡','亲属卡'].includes(f)
+  function missing(r){
+    if(r.accountConflict)return '扣款账户与尾号记录有冲突'
+    if(isMove(r))return !r.fromAccount||!r.toAccount?'请补全转出、转入账户':r.fromAccount===r.toAccount?'转出和转入账户不能相同':''
+    if(r.kind==='neutral'||active(r.funding))return ''
+    return r.kind==='expense'?'缺少明确的扣款账户':'缺少实际到账账户'
+  }
+  function resolve(book,rows,extra=[]){
+    const unresolved=[],bindings=new Map(),configured=new Set()
+    for(const a of book.accounts||[])if(a.tailHash){
+      if(!bindings.has(a.tailHash))bindings.set(a.tailHash,new Set())
+      configured.add(a.tailHash);bindings.get(a.tailHash).add(a.id)
+    }
+    // 只从已落账且明确读到银行和尾号的同一凭据中学习。多行指向不同银行时不猜。
+    for(const r of book.rows){
+      if(!r.tailHash||configured.has(r.tailHash)||r.fundingEvidence||r.accountConflict||r.status==='unknown')continue
+      const id=Accounts.cashKey(r.funding)
+      if(!Ledger.bankOf(id))continue
+      if(!bindings.has(r.tailHash))bindings.set(r.tailHash,new Set())
+      bindings.get(r.tailHash).add(id)
+    }
+    for(const r of rows){
+      if(isMove(r)||r.kind==='neutral')continue
+      const tail=r.tailHash&&!r.userAssigned&&bindings.get(r.tailHash)
+      if(tail?.size===1){
+        const account=[...tail][0]
+        if(active(r.funding)&&Accounts.cashKey(r.funding)!==account&&configured.has(r.tailHash))r.accountConflict=true
+        else if(!active(r.funding)){r.funding=account;r.fundingEvidence='本机尾号'}
+      }
+      refundLink(book,r)
+      if(r.kind==='refund'&&r.originalHash&&!r.refundOf){
+        const paid=rows.filter(p=>p.kind==='expense'&&orderHash(p)===r.originalHash&&p.date<=r.date&&p.cents>=r.cents&&
+          !p.needsDate&&!p.accountConflict&&p.confident&&active(p.funding))
+        if(paid.length===1&&r.returnOriginal&&!r.funding)r.funding=paid[0].funding
+      }
+      if(!active(r.funding)&&!r.userAssigned&&!r.accountConflict&&(!r.tailHash||!tail||tail.size<=1)&&(!r.funding||['储蓄卡','银行卡'].includes(r.funding)))unresolved.push(r)
+    }
+    if(!unresolved.length)return
+    // 必须有精确时间和商户，且只有一个对方渠道的凭据。相同金额本身没有证明力。
+    const byTime=new Map()
+    for(const x of [...book.rows,...rows]){
+      if(!active(x.funding)||x.status==='unknown'||x.accountConflict||!x.merchant||x.timePrecision!=='second'||x.needsDate||x.confident===false)continue
+      const k=[x.date,x.kind,x.cents,x.merchant].join('|')
+      if(!byTime.has(k))byTime.set(k,[])
+      byTime.get(k).push(x)
+    }
+    for(const r of unresolved){
+      if(r.needsDate||r.timePrecision!=='second'||!r.confident)continue
+      const options=byTime.get([r.date,r.kind,r.cents,r.merchant].join('|'))||[]
+      if(options.length===1&&options[0].source!==r.source&&Ledger.bankOf(options[0].funding)&&
+         (!options[0].tailHash||!r.tailHash||options[0].tailHash===r.tailHash)){
+        r.funding=options[0].funding;r.fundingEvidence='跨平台凭据'
+        continue
+      }
+      // 短时段内要有前后两个可信余额和唯一一笔待定流水，不能把长期资产差额当消费。
+      const matches=[]
+      const snapshots=[...(book.snapshots||book.balances||[]),...extra].filter(x=>x.timePrecision==='second'&&!x.needsReview&&x.trustedTime!==false)
+      for(const f of new Set(snapshots.map(x=>x.funding))){
+        if(!Accounts.cashKey(f)||r.funding&&!Ledger.bankOf(f))continue
+        const a=snapshots.filter(x=>x.funding===f).sort((x,y)=>x.date.localeCompare(y.date))
+        const i=a.findIndex(x=>x.date>r.date)
+        if(i<1)continue
+        const before=a[i-1],after=a[i]
+        if(before.date>=r.date||Date.parse(after.date.replace(' ','T'))-Date.parse(before.date.replace(' ','T'))>120000)continue
+        if([...book.rows,...rows].some(x=>x!==r&&x.date>=before.date&&x.date<=after.date))continue
+        if(after.cents-before.cents===(r.kind==='expense'?-r.cents:r.cents))matches.push(f)
+      }
+      if(matches.length===1){r.funding=matches[0];r.fundingEvidence='相邻余额交叉验证'}
+    }
+  }
+  function fee(row,cents){
+    return record({id:'fee:'+digest(row.id),feeOf:row.id,source:row.source,kind:'expense',cents,
+      funding:row.fromAccount,date:row.date,merchant:'转账手续费',note:'内部流转手续费',category:'其他',
+      timePrecision:row.timePrecision,dataSource:row.dataSource,batch:row.batch,status:row.status,confidence:row.confidence})
+  }
+  function remove(book,ids,batch){
+    const removed=new Set(ids)
+    for(const r of book.rows)if(removed.has(r.feeOf))removed.add(r.id)
+    const rows=book.rows.filter(r=>!removed.has(r.id)).map(r=>{
+      if(!removed.has(r.refundOf))return r
+      const copy={...r};delete copy.refundOf;return copy
+    })
+    const history=batch?book.history.filter(h=>h.id!==batch):book.history
+    return {...Accounts.detach(book,removed),rows,history}
+  }
+  globalThis.Finance=Object.freeze({defaults,keys,configure,validAccounts,validRow,secureDraft,scrub,migrate,record,fields,orderHash,evidence,missing,resolve,refundLink,fee,remove,isMove,custom})
+})()
+
+;
+// 只把本人资金账户之间的交易归为流转。外部转账、话费充值等不因几个字改成中性交易。
+;(()=>{
+  'use strict'
+  const amount=s=>{
+    if(!s)return 0
+    const parts=s.replace(/,/g,'').split('.')
+    const cents=Number(parts[0])*100+Number((parts[1]||'').padEnd(2,'0'))
+    return Number.isSafeInteger(cents)&&cents>=0?cents:0
+  }
+  function identify(text,from,to){
+    const s=text.replace(/[\s·:：-]/g,'')
+    if(/(?:手机|话费|交通卡|校园卡|游戏|话费卡|会员|油卡)充值|信用卡还款|花呗还款/.test(s))return null
+    const t=Accounts.cashKey(Ledger.fundingOf(from)||from)
+    const u=Accounts.cashKey(Ledger.fundingOf(to)||to)
+    const recharge=/(?:微信)?零钱充值|(?:支付宝)?余额充值|充值(?:到|至)?(?:微信)?零钱|充值(?:到|至)?(?:支付宝)?余额|充值成功/.test(s)
+    const withdraw=/提现/.test(s)
+    if(/收款人|对方账户|对方开户行|转给他人|给他人转账|转账给|向他人/.test(s))return null
+    const own=/(?:本人|同名|自己).{0,6}(?:转账|互转)|转(?:至|到|入)(?:本人|自己|同名)|内部转账|(?:银行卡|账户)互转/.test(s)
+    const wealth=/(零钱通|余额宝)(?:自动)?(转入|转出)|(?:转入|转出)(零钱通|余额宝)/.exec(s)
+    if(!recharge&&!withdraw&&!own&&!wealth&&!(t&&u&&/转出账户/.test(s)&&/转入账户/.test(s)))return null
+    let fromAccount=t,toAccount=u
+    if(wealth){
+      const wallet=Ledger.fundingOf(wealth[1]||wealth[3])
+      if(/转入/.test(wealth[0]))toAccount||=wallet
+      else fromAccount||=wallet
+    }
+    if(recharge)toAccount||=/零钱充值|充值(?:至|到)?(?:微信)?零钱/.test(s)?'零钱':/余额充值|充值(?:至|到)?(?:支付宝)?余额/.test(s)?'余额':''
+    if(withdraw)fromAccount||=/零钱提现/.test(s)?'零钱':/余额提现/.test(s)?'余额':''
+    const type=withdraw?'withdrawal':recharge?'recharge':'transfer'
+    return {type,kind:'neutral',fromAccount,toAccount,funding:fromAccount}
+  }
+  function parse(text,now){
+    const s=text.normalize('NFKC').replace(/[ \t\r]/g,'').replace(/帐/g,'账')
+    if(/失败|待处理|处理中|已取消|已撤销|未成功|退款|退回|对方账户|对方开户行|收款人|外币|港币|美元|[€$£]/.test(s))return null
+    const field=re=>{
+      const data=[...s.matchAll(new RegExp('^(?:'+re+')[:]?\\n?([^\\n]+)$','gm'))].map(m=>m[1])
+      return [...new Set(data)].length===1?data[0]:''
+    }
+    const from=field('从|付款方式|支付方式|扣款账户|转出账户|转出银行卡|付款账户|提现账户|资金来源|充值方式|转出方|转出')
+    const to=field('至|转入账户|转入银行卡|到账账户|到账银行卡|提现至|提现到|充值至|充值到|转入方|转入|收款账户')
+    const flow=identify(s,from,to)
+    if(!flow)return null
+    const numbers=[...s.matchAll(/^(?:转账金额|转入金额|转出金额|提现金额|充值金额|交易金额|金额):?\n?[¥+-]*([\d,]+(?:\.\d\d?)?)元?$/gm)]
+    const standalone=[...s.matchAll(/^[¥+-]+([\d,]+(?:\.\d\d?)?)元?$/gm)]
+    if(numbers.length>1||(!numbers.length&&standalone.length!==1))return null
+    const cents=amount((numbers[0]||standalone[0])[1])
+    if(!cents)return null
+    const fee=s.match(/^(?:手续费|服务费|提现手续费):?\n?¥?([\d,]+(?:\.\d\d?)?)元?$/m)
+    const dt=s.match(/(?:^|时间:?[\n]?)(20\d\d)[年./-](\d\d?)[月./-](\d\d?)日?(\d\d?):(\d\d)(?::(\d\d))?$/m)
+    const date=dt?[dt[1],dt[2].padStart(2,'0'),dt[3].padStart(2,'0')].join('-')+' '+dt[4].padStart(2,'0')+':'+dt[5]+':'+(dt[6]||'00'):Accounts.stamp(now).slice(0,10)+' 00:00:00'
+    const source=/^微信(?:支付)?$|微信零钱/m.test(s)?'微信':/^支付宝(?:账单|支付)?$|支付宝余额/m.test(s)?'支付宝':
+      /^(?:中国)?[\u3400-\u9fff]{2,8}银行|本人银行卡|银行卡互转/m.test(s)?'银行':''
+    const order=field('交易单号|交易订单号|转账单号|交易号|订单号')
+    const merchant=({transfer:'内部转账',withdrawal:'提现',recharge:'充值'})[flow.type]
+    const paid=/成功|已到账|已完成/.test(s)&&!/待到账|预计|暂未|未完成|将到账/.test(s)
+    const feeCents=amount(fee?.[1])
+    const net=amount(s.match(/^(?:实际到账|到账金额|实际到账金额):?¥?([\d,]+(?:\.\d\d?)?)元?$/m)?.[1])
+    const included=feeCents&&net&&net+feeCents===cents
+    const conflict=!!(net&&net!==cents&&!included||/手续费|服务费/.test(s)&&!fee&&!/免手续费|免服务费/.test(s))
+    if(!BookSchema.validDate(date))return null
+    return {...flow,date,merchant,source,cents:included?net:cents,feeCents,needsDate:!dt,
+      timePrecision:!dt?'unknown':dt[6]?'second':'minute',order:/^[\w-]{6,64}$/.test(order)?order:'',
+      confident:!!(paid&&dt&&!conflict&&flow.fromAccount&&flow.toAccount&&flow.fromAccount!==flow.toAccount),
+      reason:conflict?'请核对手续费和实际到账金额':!paid?'请确认转账已完成':''}
+  }
+  globalThis.Movements={parse,identify}
 })()
 
 ;
@@ -3249,6 +4022,8 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
       throw Error('请移除敏感内容，仅截取付款页。')
     s=Ledger.cleanPromos(s)
     // 先按页面结构分流。单笔的交易单号与底部条码不经过列表的长号码检查。
+    const movement=Movements.parse(s,now)
+    if(movement)return {draft:movement,eligible:movement.confident,reason:movement.reason}
     const debit=BankSpend.parse(s,now)
     if(debit)return {draft:debit,eligible:false,reason:'请核对银行支出。'}
     const received=IncomeCapture.parse(s,now)
@@ -3273,19 +4048,27 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
     const {draft,eligible,reason}=recognize(text,now)
     const hold=why=>({status:'pending',draft:{...draft,reason:why,uid:'draft-'+uid()}})
     if(draft.type==='list')return hold(reason)
+    Object.assign(draft,Finance.evidence(text,draft))
+    Finance.resolve(book,[draft])
     const row=one(book,draft)
     row.timePrecision=/\d{1,2}[月/-]\d{1,2}日?\s+\d{1,2}:\d\d/.test(text)?'second':'estimated'
     const info=Matching.index(book.rows).match(row)
-    if(info.state==='duplicate')return {status:'duplicate'}
+    if(info.state==='duplicate'){
+      const better=Matching.enrich(info.hit,row)
+      return {status:'duplicate',book:better?{...book,rows:book.rows.map(x=>x===info.hit?better:x)}:book}
+    }
+    if(info.state==='conflict')return hold(info.reason)
     const match=info.hit
     if(match&&match.id===row.id){
       if(match.cents===row.cents&&match.kind===row.kind)return {status:'duplicate'}
       return hold('订单号已存在，但金额或收支方向不同，请对照原单。')
     }
     if(match)return hold('发现一笔金额和时间相近的记录，请检查是否重复。')
+    if(Finance.missing(draft))return hold(Finance.missing(draft))
     if(!eligible)return hold(reason)
     if(book.smartCapture===false)return hold('直接入账未开启。')
-    return {status:'saved',row,book:BookSchema.validate({...book,rows:book.rows.concat(row)})}
+    const saved=Finance.record(row,{...draft,confident:true},'快捷指令')
+    return {status:'saved',row:saved,book:BookSchema.validate({...book,rows:book.rows.concat(saved)})}
   }
   globalThis.Capture=Object.freeze({index,recognize,decide,fromApp})
 })()
@@ -3373,7 +4156,7 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
     let draft
     try {
       // Receipt 对无日期的即时付款默认取当前时间。相册入口只允许用日历日期占位。
-      const originalCards = BankSpend.parse(s, now) || IncomeCapture.parse(s, now) || AliCards.parse(s, base)
+      const originalCards = Movements.parse(input,base) || BankSpend.parse(s, now) || IncomeCapture.parse(s, now) || AliCards.parse(s, base)
       draft = originalCards || Capture.recognize(input, base).draft
     } catch (err) {
       const message = String(err.message || '')
@@ -3383,7 +4166,7 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
       throw Error(invalid)
     }
     const list = draft.type === 'list'
-    if (!list && !/账单|凭证|支付|付款|收款|交易|实付|实收|退款|转账|财付通|商户名称|商户全称/.test(input))
+    if (!list && !/账单|凭证|支付|付款|收款|交易|实付|实收|退款|转账|充值|提现|转入|转出|财付通|商户名称|商户全称/.test(input))
       throw Error(invalid)
     // 微信详情有时只有顶部店名，缺少「商品」「商户全称」。仅在同笔同金额时采用单笔解析的店名。
     if (draft.wxDetail && !draft.merchant) {
@@ -3435,7 +4218,10 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
 
   // 不保存图像、识别原文或卡号。仅带出影响是否可以免核对的证据。
   function evidence(draft, r, input) {
-    if(draft.incomeCards||draft.bankCards)return {timePrecision:r.timePrecision||'unknown',confident:!!r.confident&&!!r.funding}
+    if(Finance.isMove(r))return {type:r.type,fromAccount:r.fromAccount,toAccount:r.toAccount,feeCents:r.feeCents,
+      timePrecision:r.timePrecision,confident:r.confident,reason:r.reason}
+    const detail=draft.type!=='list'||draft.rows.length===1&&!draft.skipped?Finance.evidence(input,r):{}
+    if(draft.incomeCards||draft.bankCards)return {...detail,timePrecision:r.timePrecision||'unknown',confident:!!r.confident&&!!r.funding}
     const time = (r.date || '').slice(11)
     const hasSeconds = time && input.includes(time)
     const timePrecision = r.needsDate ? 'unknown' : time === '00:00:00' && !hasSeconds ? 'day' :
@@ -3455,25 +4241,26 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
       success && (paid || !promo && !paidFields.length) && (signed || paid || /(?:付款金额|支付金额)[:¥]*\d/.test(body) || /付款成功|支付成功/.test(body) && /[¥元]/.test(body))
     const received = list && r.kind === 'income' && !r.unsigned && !!Accounts.cashKey(r.funding) &&
       !/转入|转出|融资|借款|贷款|冲正|赎回|提现|收益预估/.test(r.merchant)
-    return { timePrecision, confident: !!(evidence && !unsafe && (r.kind === 'expense' || received)) }
+    if(r.kind==='refund')return {...detail,timePrecision,confident:!!detail.refundSuccess}
+    return { ...detail,timePrecision, confident: !!(evidence && !unsafe && (r.kind === 'expense' || received)) }
   }
 
   function materialize(row, batch, id, book) {
     const { kind, date, cents, order, funding } = row
-    const source = sourceOf(row.source), merchant = merchantOf(row.merchant)
+    const source = sourceOf(row.source), merchant = row.fileId?row.merchant.trim():merchantOf(row.merchant)
     if (!source || !merchant || !validDate(date) || !Number.isSafeInteger(cents) || cents <= 0 || !kinds.includes(kind))
       throw Error('请核对平台、商户、金额和日期。')
     // 同一原单可多次退款。其他交易与对账文件沿用相同的订单标识。
     const exact = kind !== 'refund' && validOrder(order)
     const key = exact ? (source === '微信' ? 'wx:t:' : source === '银行' ? 'bank:t:' : 'ali:t:') + encodeURIComponent(order) : 'list:' + id
-    return {
+    return Finance.record({
       id: key, batch, via: 'list', source, merchant, kind, cents, date,
       category: kind === 'expense' ? BookSchema.category(book, merchant) : kind === 'income' ? '收入' : Ledger.classify(merchant),
       note: '相册识别' + (date.endsWith(' 00:00:00') ? ' · 仅日期' : ''),
       ...(['minute','second','day','estimated','unknown'].includes(row.timePrecision) ? {timePrecision:row.timePrecision} : {}),
       ...(typeof row.photoKey==='string' && /^[a-f0-9]{64}-\d{1,4}$/.test(row.photoKey) ? {photoKey:row.photoKey} : {}),
-      ...(Ledger.fundings.includes(funding) ? { funding } : {})
-    }
+      ...(Ledger.fundings.includes(funding)||Finance.custom(funding) ? { funding } : {})
+    },row,'相册截图')
   }
   globalThis.PhotoBatch = Object.freeze({ parse, materialize, evidence })
 })()
@@ -3486,33 +4273,57 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
   const day=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
   const readyTime=r=>!r.needsDate&&['minute','second'].includes(r.timePrecision)
   function caution(r,now){
+    if(r.ocrConfidence!=null&&r.ocrConfidence<0.70)return '金额或账户的文字识别把握不足'
+    if(r.status&&!['success','confirmed'].includes(r.status))return '交易状态未确认'
+    if(r.refundConflict)return '已退金额与原消费金额冲突'
+    if(Finance.missing(r))return Finance.missing(r)
     if(!r.source||!r.merchant||r.merchant.length<2||/未知|未识别|待补充|待确认|^(?:商家|商户|收款方|个人|交易|付款|支付|消费|完成|查看详情|付款方式|交易成功|账单|全部)$/.test(r.merchant))return '商户或平台不明确'
     if(r.needsDate)return '需要确认日期'
     if(!readyTime(r))return '交易时间不完整'
     if(r.date.slice(0,10)>day(now))return '日期晚于今天'
     if(r.date>Accounts.stamp(now))return '交易时间晚于现在'
+    if(r.kind==='neutral'&&!Finance.isMove(r)&&r.fileId&&r.confident)return ''
+    if(Finance.isMove(r))return r.confident?'':r.reason||'请核对转账状态、金额和手续费'
+    if(r.kind==='refund')return r.confident&&(r.refundOf||r.refundHash||r.refundSuccess)?'':'退款状态或原交易不明确'
     if(r.kind==='income')return r.confident&&Accounts.cashKey(r.funding)?'':'请核对收入和到账账户'
     if(!r.confident||r.kind!=='expense'||Ledger.giftTransaction(r.merchant)||/退款|转账|还款|代付|冲正|充值|提现|理财/.test(r.merchant))return '请确认交易类型和金额'
     return ''
   }
   // 已确认过的同一张图片再次选入时，仍能认出相对日期及后来编辑过的记录。
-  function check(book,rows,now=new Date()){
+  function check(book,rows,now=new Date(),snapshots=[]){
+    Finance.resolve(book,rows,snapshots)
+    const originals=new Map(),current=new Map()
     const index=Matching.index(book.rows)
-    const photos=new Set(book.rows.map(r=>r.photoKey).filter(Boolean))
-    const priority=r=>(r.needsDate?8:0)+(r.order?0:4)+(readyTime(r)?0:2)+(r.confident?0:1)
+    const photos=new Set(book.rows.flatMap(r=>[r.photoKey,...(r.photoKeys||[])]).filter(Boolean))
+    const priority=r=>(caution(r,now)?16:0)+(r.needsDate?8:0)+(r.order||r.orderHash?0:4)+(readyTime(r)?0:2)+(r.confident?0:1)
     const decisions=new Map(),matched=new Map()
+    const fees=new Map(book.rows.filter(r=>r.feeOf).map(r=>[r.feeOf,r.cents]))
     for(const r of rows.slice().sort((a,b)=>priority(a)-priority(b))){
       let result
       if(r.photoKey&&photos.has(r.photoKey))result={state:'duplicate',reason:'相同截图'}
-      else if(r.source&&(r.merchant||r.order)&&r.cents>0&&BookSchema.validDate(r.date)){
+      else if(r.source&&(r.merchant||r.order||r.orderHash)&&r.cents>0&&BookSchema.validDate(r.date)){
         result=index.match(r)
         // 两条独立的记录不能共用同一个匹配结果，重叠截图中的同一行除外。
         if(result.state==='duplicate'){
-          const hit=result.hit,first=matched.get(hit)||(decisions.has(hit)&&hit.pic===r.pic?hit:null)
-          const sameOrder=first&&r.source===first.source&&r.order&&first.order===r.order
-          if(r.distinctLine||first&&!sameOrder&&(first.pic===r.pic||first.source!==r.source||first.order&&r.order)){
+          const hit=originals.get(result.hit)||result.hit
+          result.hit=hit
+          const first=matched.get(hit)?.get(r.source)||(decisions.has(hit)&&hit.source===r.source&&hit.pic===r.pic?hit:null)
+          const sameOrder=first&&r.source===first.source&&Finance.orderHash(r)&&Finance.orderHash(r)===Finance.orderHash(first)
+          const fee=fees.get(hit.id)||current.get(hit)?.feeCents||hit.feeCents
+          if(Finance.isMove(r)&&r.feeCents&&fee&&fee!==r.feeCents){
+            result={...result,state:'conflict',reason:'同一笔转账的手续费金额不同，请对照原凭证'}
+          }else if(r.distinctLine||first&&!sameOrder&&(first.pic===r.pic||Finance.orderHash(first)&&Finance.orderHash(r))){
             result={...result,state:'possible',distinctLine:true,reason:'有多笔记录同时匹配这笔账，请确认是否发生了多次。'}
-          }else if(!first)matched.set(hit,r)
+          }else{
+            if(!matched.has(hit))matched.set(hit,new Map())
+            matched.get(hit).set(r.source,r)
+            const before=current.get(hit)||hit
+            const improved=Matching.enrich(before,r)
+            if(improved){
+              current.set(hit,improved);originals.set(improved,hit)
+              index.replace(before,improved)
+            }
+          }
         }
         if(result.state!=='duplicate'){
           index.add(r)
@@ -3522,21 +4333,48 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
       const why=result.state==='new'?caution(r,now):result.reason
       decisions.set(r,{...result,reason:why||'',auto:result.state==='new'&&!why&&book.smartCapture!==false})
     }
+    // 同一批中可能包含多次退款，分别看都没有超额，合计却超过了原消费。
+    const refunds=new Map()
+    for(const r of rows)if(r.kind==='refund'&&decisions.get(r).auto&&(r.refundOf||r.originalHash)){
+      const key=r.refundOf||r.originalHash
+      if(!refunds.has(key))refunds.set(key,[])
+      refunds.get(key).push(r)
+    }
+    for(const group of refunds.values())if(group.length>1){
+      const first=group[0]
+      const paid=first.refundOf?book.rows.find(x=>x.id===first.refundOf):
+        rows.find(x=>x.kind==='expense'&&Finance.orderHash(x)===first.originalHash&&decisions.get(x).auto)
+      const old=paid?.id?book.rows.filter(x=>x.refundOf===paid.id).reduce((n,x)=>n+x.cents,0):0
+      if(paid&&group.reduce((n,x)=>n+x.cents,old)>paid.cents)
+        for(const r of group)Object.assign(decisions.get(r),{auto:false,reason:'本批退款合计超过原消费金额'})
+    }
+    decisions.enriched=current
     return decisions
   }
   function batch(book,items,via,now=new Date(),decisions){
     if(!items.length)return book
     const id=uid()
     const added=items.map(r=>{
-      const row=PhotoBatch.materialize(r,id,uid(),book)
+      const merged=decisions?.enriched?.get(r)||r
+      const row=PhotoBatch.materialize(merged,id,uid(),book)
+      row.dataSource=merged.dataSource||via
+      for(const k of ['channels','orderHashes','photoKeys'])if(merged[k])row[k]=merged[k]
+      if(merged.fileId){row.id=merged.fileId;row.via='file';row.note=merged.note||''}
+      if(merged.category)row.category=row.kind==='expense'?BookSchema.category(book,row.merchant,merged.category):merged.category
       if(via==='快捷指令'){
         row.via='inbox'
         row.note='快捷指令 · 自动入账'
       }
       return row
     })
-    const history={id,source:via,date:day(now),n:added.length}
-    const updated=BookSchema.validate({...book,rows:book.rows.concat(added),history:[history,...book.history]})
+    const combined={...book,rows:book.rows.concat(added)}
+    for(const r of added)if(r.kind==='refund')Finance.refundLink(combined,r)
+    const fees=added.flatMap((x,i)=>{
+      const cents=(decisions?.enriched?.get(items[i])||items[i]).feeCents
+      return Finance.isMove(x)&&cents?[Finance.fee(x,cents)]:[]
+    })
+    const history={id,source:via,date:day(now),n:added.length+fees.length}
+    const updated=BookSchema.validate({...book,rows:book.rows.concat(added,fees),history:[history,...book.history]})
     const linked=added.map((row,i)=>({row,snapshot:items[i].afterBalance}))
     if(decisions){
       const saved=new Map(items.map((r,i)=>[r,added[i]]))
@@ -3551,11 +4389,24 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
   function syncDuplicates(book,decisions,now=new Date()){
     if(book.smartCapture===false)return book
     const updates=[]
+    const supplements=new Map()
+    if(decisions.enriched?.size){
+      const rows=book.rows.map(r=>decisions.enriched.get(r)||r)
+      if(rows.some((r,i)=>book.rows[i]!==r))book=BookSchema.validate({...book,rows})
+    }
     for(const [r,d] of decisions){
-      if(d.state!=='duplicate'||!r.afterBalance||!r.confident||!d.hit)continue
-      const hit=d.hit
+      if(d.state!=='duplicate'||!r.confident||!d.hit)continue
+      const hit=decisions.enriched?.get(d.hit)||d.hit
+      if(r.feeCents&&Finance.isMove(hit)&&hit.id&&book.rows.includes(hit)&&!book.rows.some(x=>x.feeOf===hit.id))
+        supplements.set(hit.id,Finance.fee(hit,r.feeCents))
+      if(!r.afterBalance)continue
       if(!hit.id||hit.cents!==r.cents||hit.kind!==r.kind)continue
       updates.push({row:hit,snapshot:r.afterBalance})
+    }
+    if(supplements.size){
+      const rows=book.rows.concat([...supplements.values()])
+      const batches=new Set([...supplements.values()].map(x=>x.batch))
+      book=BookSchema.validate({...book,rows,history:book.history.map(h=>batches.has(h.id)?{...h,n:rows.filter(r=>r.batch===h.id).length}:h)})
     }
     return updates.length?Accounts.syncAfter(book,updates,now).book:book
   }
@@ -3580,7 +4431,7 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
     }
     const list=draft.type==='list'
     // 即时成功页常常不含交易时间，单独判断即时付款凭据与附近的重复项。
-    if(!list&&!/(?:20\d\d\s*[年./-]\s*)?\d{1,2}\s*[月./-]\s*\d{1,2}\s*日?\s*\d{1,2}\s*:\s*\d\d/.test(raw))
+    if(!list&&!Finance.isMove(draft)&&!/(?:20\d\d\s*[年./-]\s*)?\d{1,2}\s*[月./-]\s*\d{1,2}\s*日?\s*\d{1,2}\s*:\s*\d\d/.test(raw))
       return Capture.decide(book,text,now)
     const rows=(list?draft.rows:[draft]).map(r=>({...r,...PhotoBatch.evidence(draft,r,raw)}))
     if(rows.length===1&&!draft.skipped){
@@ -3601,22 +4452,27 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
       review.push({...r,...(d.distinctLine?{distinctLine:true}:{}),reason:reason||'已设置为手动核对。'})
     }
     const next=syncDuplicates(batch(book,save,'快捷指令',now,decisions),decisions,now)
-    if(next===book&&!list&&!save.length&&!review.length)return {status:'duplicate'}
+    if(!list&&!save.length&&!review.length)return {status:'duplicate',book:next,duplicate}
     let held
     if(review.length){
       held=list?{...draft,smartList:book.smartCapture!==false&&(!draft.cards||review.some(r=>!r.needsDate)),rows:review}:{...review[0]}
       held.uid='draft-'+uid()
+      if(list)held.smartList=true
     }
     return {status:'batch',book:next,draft:held,n:rows.length,added:save.length,
-      sum:save.reduce((n,r)=>n+r.cents,0),groups:Accounts.summary(save),duplicate,pending:review.length,skipped:draft.skipped||0}
+      sum:save.reduce((n,r)=>n+r.cents,0),expense:save.reduce((n,r)=>n+(r.kind==='expense'?r.cents:r.feeCents||0),0),groups:Accounts.summary(save),duplicate,pending:review.length,skipped:draft.skipped||0}
   }
   // 仅对展示层过滤。撤销整批入账后，原先被遮盖的草稿还能恢复。
   function outstanding(book,drafts){
     const seen=new Set(book.seen||[])
     const idx=Matching.index(book.rows),out=[]
-    for(const d of drafts){
+    const savedPhotos=new Set(book.rows.flatMap(r=>[r.photoKey,...(r.photoKeys||[])]).filter(Boolean))
+    for(const d of [...(book.reviewQueue||[]),...drafts]){
       if(seen.has(d.uid))continue
-      const rows=(d.rows||[d]).filter(r=>{
+      const candidates=(d.rows||[d]).map(r=>({...r}))
+      Finance.resolve(book,candidates)
+      const rows=candidates.filter(r=>{
+        if(r.photoKey&&savedPhotos.has(r.photoKey))return false
         const v={...r,source:r.source||d.source}
         if(!v.timePrecision&&!d.rows&&!v.order)v.timePrecision='estimated'
         if(!v.date||!v.cents)return true
@@ -3624,7 +4480,7 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
         idx.add(v)
         return true
       })
-      if(rows.length)out.push(d.rows?{...d,rows}:d)
+      if(rows.length)out.push(d.rows?{...d,rows}:rows[0])
     }
     return out
   }
@@ -3661,15 +4517,20 @@ async function read(){
     const r=db.transaction('main').objectStore('main').get('book')
     r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(Error('账本读取失败，请关闭其他窗口后重试。'))
   })
-  return val ? validate(val):fresh()
+  return val ? Finance.migrate(val):fresh()
 }
 async function write(a){
-  validate(a)
+  a=Finance.migrate(a)
   if(mode) return post('save',JSON.stringify(a))
   if(!db)throw Error('当前无法保存账本，请换用普通浏览器窗口。')
   await new Promise((resolve,reject)=>{
     const tx=db.transaction('main','readwrite')
-    tx.objectStore('main').put(a,'book')
+    const store=tx.objectStore('main')
+    const prior=store.get('book')
+    prior.onsuccess=()=>{
+      if(prior.result&&!prior.result.modelVersion)store.put(prior.result,'before-v2')
+      store.put(a,'book')
+    }
     tx.oncomplete=()=>resolve()
     tx.onabort=()=>reject(Error('本机存储失败，请检查剩余空间。'))
   })
@@ -3756,7 +4617,7 @@ window.BookStore={validate, read,write,download,fresh,post,adopt:n=>{revision=n}
       const dy=d-t+1,dx=r-l+1,pad=Math.max(2,dy*dx/(dx+dy)*.8)
       const x1=Math.max(0,l-pad*1.14)*src.width/w,x2=Math.min(w,r+1+pad*1.14)*src.width/w
       const y1=Math.max(0,t-pad)*src.height/h,y2=Math.min(h,d+1+pad)*src.height/h
-      found.push({x:x1,y:y1,w:x2-x1,h:y2-y1,cy:(y2+y1)/2})
+      found.push({x:x1,y:y1,w:x2-x1,h:y2-y1,cy:(y2+y1)/2,detectionConfidence:sum/b})
     }
     return found.sort((a,b)=>a.cy-b.cy).slice(0,128)
   }
@@ -3768,21 +4629,23 @@ window.BookStore={validate, read,write,download,fresh,post,adopt:n=>{revision=n}
       ctx.drawImage(src,x,y,w,h,0,0,width,48)
       out=await run(runtime.rec,tensor(ctx,Math.max(320,width),false))
       const f=out.data,n=out.dims.at(-1)
-      let last=-1,total=0,count=0,text='',weakNumber=false
+      let last=-1,total=0,count=0,text='',numberConfidence=null
       for(let start=0;start<f.length;start+=n){
         let top=0
         for(let j=1;j<n;j++)if(f[top+start]<f[j+start])top=j
         if(top&&top!==last){
           const char=runtime.keys[top]||'',score=f[top+start]
-          if(enhanced&&/[0-9０-９.,，．]/.test(char)&&score<.55)weakNumber=true
+          if(/[0-9０-９.,，．]/.test(char))numberConfidence=Math.min(numberConfidence??1,score)
           text+=char;total+=score;count++
         }
         last=top
       }
       // 保留同框的账户名、交易状态等字样，但不补猜低置信的数字或小数点。
-      if(enhanced&&/[0-9０-９]/.test(text)&&(weakNumber||total/count<.75))
-        return text.replace(/[0-9０-９.,，．]+/g,'□').trim()
-      return count&&total/count>=.58?text.trim():''
+      const confidence=count?total/count:0
+      if(enhanced&&/[0-9０-９]/.test(text)&&(numberConfidence<.55||confidence<.75))
+        text=text.replace(/[0-9０-９.,，．]+/g,'□')
+      else if(confidence<.58)return null
+      return text.trim()?{text:text.trim(),confidence,numberConfidence}:null
     }finally{out?.dispose?.();ctx.canvas.width=0}
   }
   // 同屏常有浅底黑字与深色卡片白字。每个小区取最常见的底色，按文字与底色
@@ -3809,23 +4672,57 @@ window.BookStore={validate, read,write,download,fresh,post,adopt:n=>{revision=n}
     const mask=await run(runtime.det,tensor(ctx,ctx.canvas.width,true))
     try{return rectangles(mask,src)}finally{mask.dispose?.()}
   }
-  async function readBoxes(src,boxes,stopped,lines,enhanced=false,offset=0){
+  // 保留原图像素坐标。同行按中心距分组，纵向仅关联有水平投影重叠的文字框，
+  // 避免把左侧的“收付款”错当成右侧钱包金额的标签。
+  function layout(input,width,height){
+    const groups=[]
+    const ordered=input.map(b=>({...b,cx:b.x+b.w/2,cy:b.y+b.h/2})).sort((a,b)=>a.cy-b.cy||a.x-b.x)
+    for(const b of ordered){
+      let row=groups.at(-1)
+      if(!row||b.cy-row[0].cy>Math.min(b.h,row[0].h)*.45){
+        row=[]
+        groups.push(row)
+      }
+      row.push(b)
+    }
+    const boxes=[]
+    const rows=groups.map((group,row)=>{
+      group.sort((a,b)=>a.x-b.x)
+      const ids=group.map((b,column)=>{
+        const id=boxes.length
+        Object.assign(b,{id,row,column,left:column?id-1:null,right:column+1<group.length?id+1:null,
+          above:null,below:null})
+        boxes.push(b)
+        return id
+      })
+      return {ids,text:group.map(b=>b.text).join(' ')}
+    })
+    // 相邻行有多列时，优先对齐垂直距离较近且列中心接近的框。
+    for(const b of boxes){
+      let above=Infinity,below=Infinity
+      for(const a of boxes){
+        if(a.row===b.row)continue
+        const overlap=Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x)
+        if(overlap<.3*Math.min(a.w,b.w))continue
+        const score=Math.abs(a.cy-b.cy)+.25*Math.abs(a.cx-b.cx)
+        if(a.row<b.row&&score<above){above=score;b.above=a.id}
+        if(a.row>b.row&&score<below){below=score;b.below=a.id}
+      }
+    }
+    return {width,height,boxes,rows,text:rows.map(r=>r.text).join('\n')}
+  }
+  async function readBoxes(src,boxes,stopped,blocks,enhanced=false,offset=0){
     for(const box of boxes){
       if(stopped())return
-      const text=await readLine(src,box,enhanced)
-      if(!text)continue
-      const cy=box.cy+offset
-      let line=lines.at(-1)
-      if(!line||Math.abs(cy-line[0].cy)>Math.min(box.h,line[0].h)*.42){
-        line=[];lines.push(line)
-      }
-      line.push({...box,cy,text})
-      if(lines.length%4===0)await new Promise(r=>setTimeout(r,0))
+      const result=await readLine(src,box,enhanced)
+      if(!result)continue
+      blocks.push({...box,...result,y:box.y+offset})
+      if(blocks.length%4===0)await new Promise(r=>setTimeout(r,0))
     }
   }
   // 备用识别按屏宽而非长边缩放，从原图直接分段取样。单个检测区的两边
   // 均为 32 的倍数；重叠区按文字中心归属，避免重读或在边缘截断金额。
-  async function readTiles(img,stopped,lines){
+  async function readTiles(img,stopped,blocks){
     const scale=Math.min(1.75,864/img.width,6208/img.height)
     const round=n=>Math.max(32,Math.round(n*scale/32)*32)
     const w=round(img.width),height=round(img.height),h=Math.min(height,1024)
@@ -3844,12 +4741,13 @@ window.BookStore={validate, read,write,download,fresh,post,adopt:n=>{revision=n}
         contrast(ctx)
         const boxes=(await detect(ctx,ctx.canvas)).filter(b=>b.cy>=top&&b.cy<bottom).slice(0,remaining)
         remaining-=boxes.length
-        await readBoxes(ctx.canvas,boxes,stopped,lines,true,offset)
+        await readBoxes(ctx.canvas,boxes,stopped,blocks,true,offset)
         await new Promise(r=>setTimeout(r,0))
       }
+      return {width:w,height}
     }finally{ctx.canvas.width=0}
   }
-  async function read(file,stopped=()=>false,enhanced=false){
+  async function read(file,stopped=()=>false,enhanced=false,onLayout){
     if(!runtime)throw Error('请先载入离线识别包。')
     const url=URL.createObjectURL(file),img=new Image()
     let src
@@ -3858,8 +4756,9 @@ window.BookStore={validate, read,write,download,fresh,post,adopt:n=>{revision=n}
       await img.decode()
       if(stopped())return ''
       if(!img.width||!img.height||img.width*img.height>40000000)throw Error('图片无法读取或尺寸过大。')
-      const lines=[]
-      if(enhanced===true)await readTiles(img,stopped,lines)
+      const blocks=[]
+      let size
+      if(enhanced===true)size=await readTiles(img,stopped,blocks)
       else{
         const k=Math.min(1,3000/Math.max(img.width,img.height))
         const ctx=canvas(Math.round(img.width*k),Math.round(img.height*k))
@@ -3873,13 +4772,18 @@ window.BookStore={validate, read,write,download,fresh,post,adopt:n=>{revision=n}
           small.drawImage(src,0,0,w,h)
           boxes=await detect(small,src)
         }finally{small.canvas.width=0}
-        await readBoxes(src,boxes,stopped,lines)
+        await readBoxes(src,boxes,stopped,blocks)
+        size=src
       }
       if(stopped())return ''
-      return lines.map(a=>a.sort((x,y)=>x.x-y.x).map(b=>b.text).join(' ')).join('\n')
+      const sx=img.width/size.width,sy=img.height/size.height
+      const page=layout(blocks.map(b=>({...b,x:b.x*sx,y:b.y*sy,w:b.w*sx,h:b.h*sy})),img.width,img.height)
+      // 回调随单张图结束释放，缓存仍然只保存模型。旧调用方继续收到字符串。
+      onLayout?.(page)
+      return page.text
     }finally{if(src)src.width=0;img.src='';URL.revokeObjectURL(url)}
   }
-  window.LocalOCR={verify,open,read,ready:()=>!!runtime,size}
+  window.LocalOCR={verify,open,read,layout,ready:()=>!!runtime,size}
 })()
 
 ;
@@ -4045,6 +4949,125 @@ window.BookStore={validate, read,write,download,fresh,post,adopt:n=>{revision=n}
 // 分类先于填表。单张图只走余额或交易其中一条路径，重读不产生第二份记录。
 ;(()=>{
   'use strict'
+  const compact=s=>s.normalize('NFKC').replace(/[\s\u200b-\u200f\ufeff]/g,'').replace(/[−–—﹣]/g,'-').replace(/帐/g,'账')
+  // 账户页与动账通知共用“余额”一词，先看账户面板及交易详情的完整结构。
+  function pageType(text){
+    const s=compact(text)
+    if(Balances.isAccountScreen(text)){
+      if(/收付款[|·>›»〉》→/]*钱包/.test(s))return 'wechat-service'
+      if(/掌银助手|农业银行|农行|金穗借记卡/.test(s))return 'abc-account'
+      if(/工商银行|工行|工银灵通卡|牡丹灵通卡/.test(s))return 'icbc-account'
+      if(/微信零钱|微信钱包|我的零钱|零钱|钱包/.test(s))return 'wechat-wallet'
+      if(/支付宝|余额宝|余额青春版|小荷包/.test(s))return 'alipay-balance'
+      return 'account'
+    }
+    if(/使用.{1,30}支付.{1,30}账单详情/.test(s))return 'wechat-notifications'
+    if(/付款成功.{1,32}查看详情[>›»→〉》]*付款方式/.test(s))return 'alipay-notifications'
+    const wx=/微信支付|财付通|商户全称.{0,90}收单机构|^微信/.test(s)
+    const ali=/支付宝|花呗|余额宝/.test(s)
+    if(/动账通知|消费提醒|账户变动通知|借方发生额|贷方发生额/.test(s)||
+      /银行|农行|工行/.test(s)&&/交易明细|消费详情|收支明细/.test(s)&&!/支付方式|付款方式|收单机构/.test(s))
+      return 'bank-transactions'
+    if(/账单详情|交易详情|支付详情|支付时间|交易号|交易单号|付款时间|当前状态/.test(s))
+      return wx?'wechat-detail':ali?'alipay-detail':'transaction-detail'
+    if(/全部账单|账单列表|收支明细|全部交易|账单|交易明细/.test(s))
+      return wx?'wechat-list':ali?'alipay-list':'transaction-list'
+    if(/支付成功|交易成功|付款成功|收款成功|已支付/.test(s))return 'payment-success'
+    return 'unknown'
+  }
+  const ad=/本次奖励|支付奖励|广告|推广|限时福利|奖励金|支付有礼|立即领取|去领取|领券|新客专享|最高可得|领.{0,10}红包|待领取|优惠券|新人专享/
+  const protect=/失败|撤销|退款|取消|支付成功|付款成功|已支付|收款方|商户|付款方式|支付方式|实付|已领取|领取了|发出|收到|验证码|校验码|密码|口令|安全码|身份证|手机号|卡号|电话|OTP|CVV|CVC|@|\d{7,}/i
+  const accountTypes=new Set(['wechat-service','wechat-wallet','alipay-balance','abc-account','icbc-account','account'])
+  function labelRole(s){
+    if(/实付|实际(?:支付|扣款|付款)|交易金额|消费金额|扣款金额|支付金额|付款金额|收款金额|到账金额|借方发生额|贷方发生额|支付成功|付款成功|收款成功/.test(s))return 'transaction'
+    if(/(?:历史|昨日|上次|变动后|交易后|交易前|当时|上月末)余额/.test(s))return 'history'
+    if(/信用额度|可用额度|剩余额度|授信额度|消费额度|临时额度|可用信用|应还款/.test(s))return 'credit'
+    if(ad.test(s)&&!protect.test(s))return 'promotion'
+    if(/(?:原价|优惠|折扣|立减|抵扣|减免|手续费|应付|订单)(?:金额)?[:¥]?$/.test(s))return 'discount'
+    if(/(?:余额宝?|零钱通?|钱包|可用金额|人民币活期|持有金额|总金额)(?:\((?:元|人民币|人民币元)\))?[:¥]?$/.test(s)&&!/支付方式|付款方式/.test(s))return 'balance'
+    return ''
+  }
+  // 金额只关联同框文字、同行左侧标签、同一列紧邻的上方标题，不能跨卡借用标签。
+  function inspect(page){
+    const {boxes,rows,text}=page,type=pageType(text),account=accountTypes.has(type)
+    const history=rows.findIndex(r=>/余额变动明细|历史交易|最近交易|最近收支|历史明细/.test(compact(r.text)))
+    const fields=[]
+    for(const b of boxes){
+      const value=compact(b.text.replace(/(\d)\s+(?=\d)/g,'$1;'))
+      if(/(?:[*•●xX]{2,}|尾号|末四位|后四位|卡\()\d{4}/.test(value))
+        fields.push({box:b.id,role:'card-tail',confidence:b.confidence})
+      const amounts=/(?:[+-]?¥?|¥[+-])(?:\d{1,3}(?:,\d{3}){1,3}|\d{1,12})(?:\.\d{1,2})?元?/g
+      for(const m of value.matchAll(amounts)){
+        const raw=m[0],before=value.slice(0,m.index),after=value.slice(m.index+raw.length)
+        if(/[\d.*•●xX]$|\d:$|(?:尾号|末四位|后四位|卡\()$/.test(before)||
+          /^(?:[\d.:年月日时分%]|[-/]\d|,\d)/.test(after))continue
+        let role=labelRole(before.split(/[,;。]|[\d.]+元?/).at(-1)),label=b
+        if(!role&&!before.replace(/人民币|[¥+-]/g,'')){
+          // 货币符号有时会单独成框，沿同行回看一个位置才是字段名。
+          let left=b.left
+          if(left!=null&&/^(?:人民币|¥|元|:|[+-])$/.test(compact(boxes[left].text)))left=boxes[left].left
+          for(const id of [left,b.above]){
+            const a=boxes[id]
+            if(!a||a.row!==b.row&&b.y-a.y-a.h>1.6*Math.max(a.h,b.h))continue
+            const s=compact(a.text)
+            if(/\d[.,]\d/.test(s))continue
+            role=labelRole(s)
+            if(role){label=a;break}
+          }
+        }
+        if(!role&&!/[¥元.]|^[+-]/.test(raw))continue
+        if(!role)role=account?'unknown':'transaction'
+        if((role==='balance'&&!account)||(account&&history>=0&&b.row>=history))role='history'
+        const n=Number(raw.replace(/[¥元,+-]/g,''))
+        const confidence=Math.min(b.confidence??1,b.numberConfidence??1,label.confidence??1)
+        fields.push({box:b.id,label:label.id,role,cents:Math.round(n*100),confidence})
+      }
+    }
+    return {pageType:type,fields}
+  }
+  // 只移走明确的营销标签及其金额框，保留同一行其他列的订单状态和交易字段。
+  function withoutAds(page,fields){
+    const drop=new Set()
+    for(const f of fields)if(f.role==='promotion'){
+      const b=page.boxes[f.box],label=page.boxes[f.label]
+      if(protect.test(compact(b.text+label.text)))continue
+      if(b===label||/^[¥\d.,]+元?$/.test(compact(b.text))){
+        drop.add(b.id);drop.add(label.id)
+      }
+    }
+    if(!drop.size)return page.text
+    return page.rows.map(r=>r.ids.filter(i=>!drop.has(i)).map(i=>page.boxes[i].text).join(' ')).filter(Boolean).join('\n')
+  }
+  function applyEvidence(result,page){
+    const {fields,pageType}=page
+    if(!result.snap&&!result.bills)return {...result,pageType}
+    const balance=!!result.snap,role=balance?'balance':'transaction'
+    const rows=balance?result.snap.items:result.bills.rows
+    let skipped=0
+    const kept=[],meta=[],used=new Set()
+    for(const [i,r] of rows.entries()){
+      const matches=fields.filter(f=>f.cents===r.cents)
+      const amount=matches.find(f=>f.role===role&&!used.has(f))||matches.find(f=>f.role==='unknown')
+      // 强标签已证明这个数字只是广告、折扣、额度或历史余额。没有文字框证据时仍沿用原解析器。
+      if(!amount&&matches.length&&!matches.some(f=>f.role===role)){skipped++;continue}
+      if(amount)used.add(amount)
+      const weak=amount&&(amount.confidence<.65||amount.role==='unknown')
+      if(balance){
+        kept.push(weak?{...r,needsReview:true}:r)
+      }else{
+        kept.push(r)
+        const info={...result.meta[i]}
+        if(amount)info.ocrConfidence=amount.confidence
+        if(weak){info.confident=false;info.reason='请核对截图中的金额'}
+        if(weak||info.afterBalance&&fields.some(f=>f.role==='history'&&f.cents===info.afterBalance.cents&&f.confidence<.65))
+          delete info.afterBalance
+        meta.push(info)
+      }
+    }
+    if(!kept.length)return {pageType,account:balance,issue:balance?'未读到明确的账户余额':'未找到明确的交易金额'}
+    if(balance)return {pageType,snap:{...result.snap,items:kept,skipped:(result.snap.skipped||0)+skipped}}
+    return {pageType,bills:{...result.bills,rows:kept,skipped:(result.bills.skipped||0)+skipped},meta}
+  }
   function classify(text,base,balanceOnly){
     if(!text?.trim())return {issue:'未读到文字'}
     let snap
@@ -4073,7 +5096,7 @@ window.BookStore={validate, read,write,download,fresh,post,adopt:n=>{revision=n}
       const x=first[0],y=second[0]
       const best=(!x.funding||x.needsReview&&y.funding&&!y.needsReview)?b:a
       if(x.cents!==y.cents||x.funding&&y.funding&&Accounts.cashKey(x.funding)!==Accounts.cashKey(y.funding)){
-        return {snap:{...best.snap,items:[{...best.snap.items[0],needsReview:true,conflict:true}]}}
+        return {...best,snap:{...best.snap,items:[{...best.snap.items[0],needsReview:true,conflict:true}]}}
       }
       return best
     }
@@ -4089,28 +5112,45 @@ window.BookStore={validate, read,write,download,fresh,post,adopt:n=>{revision=n}
     }
     return a.issue==='未读到文字'?b:a
   }
-  async function read(file,base,{balanceOnly=false,stopped=()=>false,retrying=()=>{}}={}){
-    let text
-    try{text=await LocalOCR.read(file,stopped)}
+  async function read(file,base,{balanceOnly=false,stopped=()=>false,retrying=()=>{},onLayout}={}){
+    let text,a
+    async function pass(enhanced){
+      let page
+      const raw=await LocalOCR.read(file,stopped,enhanced,layout=>{page=layout})
+      if(stopped())return null
+      if(!enhanced)text=raw
+      const original=classify(raw,base,balanceOnly)
+      if(!page||original.blocked)return original
+      const evidence=inspect(page)
+      const clean=withoutAds(page,evidence.fields)
+      let result=original
+      if(clean!==raw&&!original.snap){
+        // 先验原图，不能借过滤营销内容绕开敏感信息或失败状态。
+        const better=classify(clean,base,balanceOnly)
+        if(better.bills&&!original.account||better.snap&&original.account)result=better
+      }
+      const decision=applyEvidence(result,evidence)
+      onLayout?.({...page,...evidence,enhanced})
+      return decision
+    }
+    try{a=await pass(false)}
     catch{return stopped()?null:{issue:'图片无法读取'}}
-    if(stopped())return null
-    const a=classify(text,base,balanceOnly)
+    if(!a||stopped())return null
     const scanAgain=a.snap?a.snap.items.length===1&&(!a.snap.items[0].funding||a.snap.items[0].needsReview):
       a.bills?a.bills.rows.length===1&&!a.bills.rows[0].source&&!a.bills.rows[0].funding:
       !a.blocked
     if(!scanAgain)return a
     retrying()
     try{
-      const second=await LocalOCR.read(file,stopped,true)
-      if(stopped())return null
-      const b=classify(second,base,balanceOnly)
+      const b=await pass(true)
+      if(!b||stopped())return null
       // 失败、撤销、退款及信用额度等关键词不能因增强识别漏字而消失。
       if(b.snap&&Balances.isTransactionScreen(text))return a
       if(!a.snap&&!a.bills&&/支付失败|付款失败|交易失败|已撤销|退款中|交易关闭|密码|验证码|信用额度|可用额度|外币/.test(text.replace(/\s/g,'')))return a
       return resolve(a,b)
     }catch{return stopped()?null:a}
   }
-  globalThis.PhotoScan=Object.freeze({read})
+  globalThis.PhotoScan=Object.freeze({read,inspect})
 })()
 
 ;
@@ -4139,7 +5179,8 @@ window.BookStore={validate, read,write,download,fresh,post,adopt:n=>{revision=n}
         : kind === 'income' ? '收入' : Ledger.classify(merchant),
       note: '快捷指令 · 集中核对', via: 'inbox'
     }
-    if (Ledger.fundings?.includes(d.funding)) row.funding = d.funding
+    if (Ledger.fundings?.includes(d.funding)||globalThis.Finance?.custom(d.funding)) row.funding = d.funding
+    for(const k of ['orderHash','tailHash','product','timePrecision','ocrConfidence','fundingEvidence'])if(d[k])row[k]=d[k]
     return row
   }
 
@@ -4248,52 +5289,62 @@ window.BookStore={validate, read,write,download,fresh,post,adopt:n=>{revision=n}
 // 手选微信和支付宝对账文件。先核对差异，再写入用户确认的交易。
 ;(() => {
   'use strict'
-  const manual = r => !r.batch || r.via==='list' || r.via==='inbox'
   function plan(book,parsed){
     const existing=new Map(book.rows.map(r=>[r.id,r]))
-    const singles=Capture.index(book.rows.filter(manual)),matched=new Set()
+    const index=Matching.index(book.rows),unlinked=Matching.index(),matched=new Set()
+    const migrated=book.modelVersion>=2 && !!globalThis.Finance
+    const enhancements=new Map()
     const summaries=[],rows=[],fuzzy=[],conflicts=[],pairs=[],funds=new Map()
     let invalid=0,duplicates=0,skipped=0
+    function merge(hit,item){
+      duplicates++
+      const prev=enhancements.get(hit.id)||hit
+      existing.set(item.id,hit)
+      const better=Matching.enrich(prev,item)
+      if(!better)return
+      // 旧截图只有分钟和商户。补上首个单号后，另一笔同分钟付款仍应留作核对。
+      if(!matched.has(hit.id)&&!prev.orderHash&&!prev.order&&!/^(wx|ali|bank):[thfr]:/.test(prev.id)){
+        unlinked.add(prev)
+        matched.add(hit.id)
+      }
+      if(better.funding!==prev.funding)funds.set(hit.id,better.funding)
+      enhancements.set(hit.id,better)
+      index.replace(prev,better)
+    }
     for(const p of parsed){
       summaries.push(p.source+' · '+p.records.length+' 笔')
       invalid+=p.invalid||0
       skipped+=p.skipped||0
-      for(const r of p.records){
-        const prev=existing.get(r.id)
-        if(prev){
-          if(prev.source!==r.source||prev.cents!==r.cents||prev.kind!==r.kind)conflicts.push({before:prev,after:r})
-          else{
-            duplicates++
-            matched.add(prev.id)
-            const funding=Ledger.fundingUpgrade(funds.get(prev.id)||prev.funding,r.funding)
-            if(funding)funds.set(prev.id,funding)
-          }
+      for(const raw of p.records){
+        const r=migrated?Finance.scrub(Finance.record(raw,raw,'对账文件')):raw
+        const item=r.kind==='expense'?{...r,category:BookSchema.category(book,r.merchant,r.category)}:r
+        const prev=existing.get(item.id)
+        const {hit,state}=index.match(item)
+        // 兼容尚未迁移的原始订单，旧版会保留已填的付款方式。
+        if(prev&&(prev.cents!==r.cents||prev.kind!==r.kind)||state==='conflict'&&(migrated||!prev)){
+          conflicts.push({before:prev||hit,after:r})
           continue
         }
-        existing.set(r.id,r)
-        const item=r.kind==='expense'?{...r,category:BookSchema.category(book,r.merchant,r.category)}:r
-        const {hit,state}=singles.match(item)
-        if(state==='duplicate'&&!matched.has(hit.id)){
-          matched.add(hit.id)
-          duplicates++
-          const funding=Ledger.fundingUpgrade(funds.get(hit.id)||hit.funding,item.funding)
-          if(funding)funds.set(hit.id,funding)
+        if(prev||state==='duplicate'){
+          merge(prev||hit,item)
+          continue
         }
-        else if(hit){fuzzy.push(item);pairs.push(hit)}
-        else rows.push(item)
+        existing.set(item.id,item)
+        const possible=hit||unlinked.match(item).hit
+        if(possible){fuzzy.push(item);pairs.push(possible)}
+        else {rows.push(item);index.add(item)}
       }
     }
-    return {rows,fuzzy,pairs,conflicts,summaries,invalid,duplicates,skipped,funds}
+    return {rows,fuzzy,pairs,conflicts,summaries,invalid,duplicates,skipped,funds,enhancements}
   }
   function apply(book,plan,incoming,batch,date){
-    const arr=book.rows.concat(incoming.map(r=>({...r,batch})))
-    const rows=plan.funds.size?arr.map(r=>{
-      const funding=plan.funds.has(r.id)&&Ledger.fundingUpgrade(r.funding,plan.funds.get(r.id))
-      return funding?{...r,funding}:r
-    }):arr
+    const updated=r=>plan.enhancements.get(r.id)||r
+    const added=incoming.map(r=>({...updated(r),...(r.status==='unknown'?{status:'confirmed'}:{}),batch}))
+    const fees=added.filter(r=>r.feeCents&&globalThis.Finance?.isMove(r)).map(r=>Finance.fee(r,r.feeCents))
+    const rows=book.rows.map(updated).concat(added,fees)
     const sources=new Set(incoming.map(r=>r.source))
     const source=sources.size===2?'两个平台':sources.has('微信')?'微信支付':'支付宝'
-    const h={id:batch,source,date,n:incoming.length,mode:'manual'}
+    const h={id:batch,source,date,n:added.length+fees.length,mode:'manual'}
     return BookSchema.validate({...book,rows,history:incoming.length?[h,...book.history]:book.history})
   }
   globalThis.Reconcile=Object.freeze({plan,apply})
@@ -4308,9 +5359,9 @@ const icon=k=>ICONS[k], two=x=>String(x).padStart(2,'0')
 function today(){const d=new Date();return d.getFullYear()+'-'+two(d.getMonth()+1)+'-'+two(d.getDate())}
 const nowMonth=()=>today().slice(0,7)
 const label=m=>m.slice(0,4)+'年'+Number(m.slice(5))+'月'
-const names={expense:'支出',income:'收入',refund:'退款',neutral:'不计收支'}
+const names={expense:'支出',income:'收入',refund:'退款',neutral:'不计收支',transfer:'内部转账',recharge:'充值',withdrawal:'提现'}
 const platform=s=>s==='微信'?'微信支付':s
-const sum=(rows,k)=>rows.reduce((n,r)=>r.kind===k?n+r.cents:n,0)
+const sum=(rows,k)=>rows.reduce((n,r)=>r.kind===k||r.type===k?n+r.cents:n,0)
 const totals=rs=>{const expense=sum(rs,'expense'),income=sum(rs,'income'),refund=sum(rs,'refund');return {expense,income,refund,net:expense-refund,balance:income+refund-expense}}
 const months=rows=>[...new Set(rows.map(r=>r.date.slice(0,7)))].sort().reverse()
 const byDate=(x,y)=>y.date.slice(0,10).localeCompare(x.date.slice(0,10))||x.date.localeCompare(y.date)
@@ -4339,6 +5390,7 @@ async function save(next,msg,s=screen,top=false){
   if(saving)return
   saving=true
   try{
+    next=Finance.migrate(next)
     if(!demo)await write(next)
     book=next;if(!demo)pending=Intake.outstanding(book,allDrafts);go(s,top);toast(msg)
   } finally {saving=false}
@@ -4423,15 +5475,20 @@ function render(){
   if(animate&&window.matchMedia('(prefers-reduced-motion:no-preference)').matches&&main.animate)
     main.animate([{opacity:.75,transform:'translateY(5px)'},{opacity:1,transform:'none'}],{duration:200,easing:'ease-out'})
 }
+function periodReport(){
+  if(month===nowMonth()||demo&&month==='2026-12')return Accounts.report(book,demo?new Date(2026,11,31,23,59,59):new Date())
+  if(month>nowMonth())return {list:[],missing:[],sum:0,unknown:0,uncertain:0}
+  return Accounts.report(book,new Date(+month.slice(0,4),Number(month.slice(5)),0,23,59,59),true)
+}
 function accountLines(report,rows,period){
   const current=new Map(report.list.map(r=>[r.funding,r]))
   const spent=new Map(Accounts.summary(rows).filter(g=>g.expense||g.refund).map(g=>[g.funding,g.expense-g.refund]))
-  const keys=[...new Set([...Accounts.common,...current.keys(),...spent.keys()])].filter(f=>current.has(f)||spent.has(f))
+  const keys=[...new Set([...Accounts.common,...current.keys(),...spent.keys(),...report.missing])].filter(f=>current.has(f)||spent.has(f)||report.missing.includes(f))
   if(!keys.length)return ''
   const row=f=>{
     const item=current.get(f)
-    const title=accountMark(f)+e(Accounts.label(f))
-    const available=item?cash(item.value):'—'
+    const title=accountMark(f)+e(Accounts.label(f,book))
+    const available=item?(item.uncertain||item.estimated?'≈':'')+cash(item.value):'—'
     const net=spent.get(f)||0
     const value=masked?'••••':net<0?'+'+cash(-net):cash(net)
     return btn(spent.has(f)?'accountNet':'accountDetail','<span>'+title+'</span><b>'+available+'</b><b class="'+(net<0?'pos':'')+'">'+value+'</b>',
@@ -4439,24 +5496,31 @@ function accountLines(report,rows,period){
   }
   const visible=keys.filter(f=>current.has(f)),other=keys.filter(f=>!current.has(f))
   const extra=visible.length>=4&&other.length?'<details class="extraAccounts"><summary>其他扣款方式 · '+other.length+icon('ChevronRight')+'</summary>'+other.map(row).join('')+'</details>':other.map(row).join('')
-  return '<div class="assetRows"><div class="assetLine assetHead"><span>账户</span><span>当前余额</span><span>'+period+'净支出</span></div>'+visible.map(row).join('')+extra+'</div>'
+  return '<div class="assetRows"><div class="assetLine assetHead"><span>账户</span><span>'+(month===nowMonth()?'当前余额':'月末余额')+'</span><span>'+period+'净支出</span></div>'+visible.map(row).join('')+extra+'</div>'
 }
 function hero(rows,filtered=false){
   const t=totals(rows),period=month===nowMonth()?'本月':Number(month.slice(5))+'月'
   const overview=screen==='list'&&!filtered&&!source
-  const report=overview?Accounts.report(book):null
+  const report=overview?periodReport():null
   const has=!!report?.list.length
-  const title=has?'总收入 · 余额估算':filtered?'筛选后'+(names[kind]||'净支出'):period+'净支出'
-  const value=cash(has?report.sum:filtered&&kind&&kind!=='net'?sum(rows,kind):t.net)
+  const partial=has&&(report.missing.length||report.unknown||report.uncertain||report.list.some(x=>x.estimated))
+  const title=overview?(month===nowMonth()?'总资产':'月末总资产')+(partial?' · 部分估算':has?' · 估算':''):
+    filtered?'筛选后'+(names[kind]||'净支出'):period+'净支出'
+  const value=overview&&!has?'—':cash(has?report.sum:filtered&&kind&&kind!=='net'?sum(rows,kind):t.net)
   const display=value.replace(/(-?¥)/,'<span>$1</span>').replace(/(\.\d\d)$/,'<em>$1</em>')
   const zone=(text,n)=>'<div><span>'+text+'</span><b>'+cash(n)+'</b></div>'
   const size=value.length>13?' tiny':value.length>9?' long':''
-  const extra=!overview?zone('收入',t.income)+zone('结余',t.balance):has?zone(period+'净支出',t.net)+zone(period+'入账',t.income):
-    (book.rows.length?zone(period+'入账',t.income):'')+btn('photos',albumIcon+'识别余额','link syncLink','balances')
+  const extra=!overview?zone('收入',t.income)+zone('结余',t.balance):
+    zone(period+'收入',t.income)+zone(period+(t.refund?'净支出':'支出'),t.net)+zone(period+'结余',t.balance)
+  const wallet=btn('accounts',icon('Wallet')+'账户','openWallet')
+  const info=overview&&!has?(month===nowMonth()?btn('photos',albumIcon+'识别余额','link syncLink','balances'):'没有可用的月末余额快照'):
+    partial?(report.missing.length?'缺少 '+report.missing.length+' 个账户的余额，仅合计已知账户':'部分账户或时间未确认'):''
+
   return '<section class="summary"><div class="snapshot">'+folds+'<div class="cap">'+title+ibtn('mask',masked?'EyeOff':'Eye',masked?'显示金额':'隐藏金额')+
     '<span class="grow"></span>'+(demo?btn('exit','退出演示','tag'):'')+
-    (month!==nowMonth()?btn('thismonth','回到本月','todayLink'):'')+'</div>'+
-    '<div class="total'+size+'">'+display+'</div><div class="twocol">'+extra+btn('accounts',icon('Wallet')+'账户','openWallet')+'</div></div>'+
+    (month!==nowMonth()?btn('thismonth','回到本月','todayLink'):'')+(overview?wallet:'')+'</div>'+
+    '<div class="total'+size+'">'+display+'</div><div class="twocol'+(overview?' periods':'')+'">'+extra+(overview?'':wallet)+'</div>'+
+    (info?'<div class="assetNote">'+info+'</div>':'')+'</div>'+
     (overview?accountLines(report,rows,period):'')+(screen==='stats'?trend(rows):'')+'</section>'
 }
 function trend(rows){
@@ -4492,11 +5556,11 @@ function tile(r){
 }
 function entry(r,idx){
   const pos=r.kind==='income'||r.kind==='refund',neutral=r.kind==='neutral'
-  return btn('detail',tile(r)+'<span class="grow"><b>'+e(r.merchant)+'</b><small>'+platform(r.source)+' · '+(r.note.includes('仅日期')?'仅日期':r.date.slice(11,16))+(r.funding?' · '+e(Accounts.label(r.funding)):'')+(neutral||r.kind==='refund'?' · '+names[r.kind]:'')+(r.via==='quick'?' · 快捷记账':r.via==='list'?' ':r.via==='inbox'?' · 核对':'')+'</small></span><span class="amt '+(pos?'pos':neutral?'muted':'')+'">'+(masked||neutral?'':pos?'+':'-')+cash(r.cents)+'</span>','entry',idx)
+  return btn('detail',tile(r)+'<span class="grow"><b>'+e(r.merchant)+'</b><small>'+platform(r.source)+' · '+(r.note.includes('仅日期')?'仅日期':r.date.slice(11,16))+(r.funding?' · '+e(Accounts.label(r.funding,book)):'')+(neutral||r.kind==='refund'?' · '+names[r.type||r.kind]:'')+(r.via==='quick'?' · 快捷记账':r.via==='list'?' ':r.via==='inbox'?' · 核对':'')+'</small></span><span class="amt '+(pos?'pos':neutral?'muted':'')+'">'+(masked||neutral?'':pos?'+':'-')+cash(r.cents)+'</span>','entry',idx)
 }
 function viewRows(period=''){
-  return book.rows.filter(r=>(!period||r.date.startsWith(period))&&(!source||r.source===source)&&
-    (screen==='stats'||(!fund||(r.funding||unknown)===fund||Accounts.key(r.funding)===fund)&&(!cat||r.category===cat)&&(!kind||r.kind===kind||kind==='net'&&['expense','refund'].includes(r.kind))&&
+  return book.rows.filter(r=>(!period||r.date.startsWith(period))&&(!source||r.source===source||r.channels?.includes(source))&&
+    (screen==='stats'||(!fund||(r.funding||unknown)===fund||Accounts.key(r.funding)===fund||r.toAccount===fund)&&(!cat||r.category===cat)&&(!kind||r.kind===kind||r.type===kind||kind==='net'&&['expense','refund'].includes(r.kind))&&
     (!query||[r.merchant,r.note,r.category,r.source,r.date,r.funding||unknown,masked?'':(r.cents/100).toFixed(2)].join(' ').toLowerCase().includes(query.toLowerCase()))))
 }
 function home(){
@@ -4518,7 +5582,7 @@ function home(){
   }
   if(isStats)html+=walletStrip()
   if(isStats&&rows.length)return html+stats(rows)
-  if(active)html+=btn('clear',e([query,cat,kind==='net'?'净支出':names[kind],fund&&Accounts.label(fund)].filter(Boolean).join(' · '))+' ×','tag break')
+  if(active)html+=btn('clear',e([query,cat,kind==='net'?'净支出':names[kind],fund&&Accounts.label(fund,book)].filter(Boolean).join(' · '))+' ×','tag break')
   if(!rows.length)return html+emptyMonth()
   const idx=new Map(book.rows.map((r,i)=>[r,i]))
   const daily={}
@@ -4632,16 +5696,18 @@ function oldMerchantError(r){
 }
 function detail(i){
   const r=book.rows[i]
-  const edit=(!r.batch||['list','inbox'].includes(r.via))&&!masked
+  const edit=!masked
   sheet(r.merchant,(oldMerchantError(r)?'<p class="banner warn">旧版可能把付款方式当成付款方。请对照原单检查商户和收支方向。'+(masked?'请先关闭隐藏金额，再来修改。':'')+'</p>':'')+
-  line('金额',cash(r.cents))+line('平台',platform(r.source))+line('交易时间',r.date)+
-  line('来源',r.via==='quick'?'快捷指令 · 直接入账':r.via==='list'?(r.note.includes('相册')?'相册截图':'账单列表识别'):r.via==='inbox'?r.note.includes('自动入账')?'快捷指令 · 自动入账':'快捷指令 · 集中核对':r.batch?'文件导入':'单笔记录')+(r.note&&r.via!=='quick'&&r.via!=='list'?'<p class="bodycopy" style="margin:12px 0">'+e(r.note)+'</p>':'')+
+  line('金额',cash(r.cents))+line('支付渠道',(r.channels||[r.source]).map(platform).join('、'))+line('交易时间',r.date)+(r.product?line('商品',r.product):'')+(r.refundOf?line('原消费',book.rows.find(t=>t.id===r.refundOf)?.merchant||'已删除'):'')+(r.fundingEvidence?line('账户依据',r.fundingEvidence):'')+
+  line('来源',r.dataSource|| (r.via==='quick'?'快捷指令 · 直接入账':r.via==='list'?(r.note.includes('相册')?'相册截图':'账单列表识别'):r.via==='inbox'?r.note.includes('自动入账')?'快捷指令 · 自动入账':'快捷指令 · 集中核对':r.batch?'文件导入':'单笔记录'))+(r.note&&r.via!=='quick'&&r.via!=='list'?'<p class="bodycopy" style="margin:12px 0">'+e(r.note)+'</p>':'')+
   (edit?'<label>商户或用途<input id="revisedname" maxlength="100" value="'+e(r.merchant)+'"></label><label>金额（元）<input inputmode="decimal" id="revisedcents" maxlength="13" value="'+(r.cents/100).toFixed(2)+'"></label>':'')+
-  '<label>收支类型<select id="editkind">'+opts(Object.entries(names),r.kind)+'</select></label>'+
+  '<label>收支类型<select id="editkind">'+opts(Object.entries(names),r.type||r.kind)+'</select></label>'+
   '<label>分类<select id="editcat">'+opts(same(categories),r.category)+'</select></label>'+
-  fundingField('editfund',r.funding)+
+  (edit?'<label>时间<input type="datetime-local" step="1" id="editTime" value="'+e(r.date.replace(' ','T'))+'"></label>':'')+
+  routingFields('editfund',r)+
   (r.merchant==='未知商户'?'':'<label class="previewcheck"><input id="remember" type="checkbox" '+((book.merchants||[]).some(m=>m.name===r.merchant)?'checked':'')+'>以后同名商户的支出也用这个分类</label>')+
   '<div id="editerr"></div><div class="actions">'+btn('delete','删除','secondary danger',i)+btn('update','保存','primary',i)+'</div>')
+  watchType('editkind','editfund')
 }
 function filterBox(search){
   sheet((search?'搜索':'筛选')+(month===nowMonth()?'本月':label(month))+'明细','<label>商户、备注、日期或金额<input id="needle" maxlength="80" type="search" placeholder="例如 食堂" value="'+e(query)+'"></label>'+
@@ -4805,11 +5871,41 @@ async function addList(){
 ;
 // 本地统计、快捷指令草稿与手动账单导入
 const unknown='未标明'
+function routingFields(id,row){
+  const fee=row.feeCents||book.rows.find(x=>x.feeOf&&x.feeOf===row.id)?.cents
+  const select=(key,title,value)=>'<label>'+title+'<select id="'+id+key+'">'+opts([['','请选择'],...Finance.keys(book).map(f=>[f,Accounts.label(f,book)])],value||'')+'</select></label>'
+  return '<div id="'+id+'Single">'+fundingField(id,row.funding)+'</div>'+
+    '<div id="'+id+'Move" hidden><div class="pair">'+select('From','转出账户',row.fromAccount||Accounts.cashKey(row.funding))+select('To','转入账户',row.toAccount)+'</div>'+
+    '<label>手续费（元）<input id="'+id+'Fee" inputmode="decimal" placeholder="0.00" value="'+(fee?(fee/100).toFixed(2):'')+'"></label></div>'
+}
+function watchType(type,id){
+  const change=()=>{
+    const move=Finance.isMove({type:by(type).value})
+    by(id+'Single').hidden=move
+    by(id+'Move').hidden=!move
+  }
+  by(type).onchange=change
+  change()
+}
+function readRoute(id,type){
+  const move=Finance.isMove({type})
+  const fee=move?by(id+'Fee').value.trim():''
+  if(fee&&!/^\d{1,10}(\.\d{1,2})?$/.test(fee))throw Error('请检查手续费金额。')
+  const r={type,kind:move?'neutral':type,funding:by(id).value,fromAccount:by(id+'From').value,toAccount:by(id+'To').value}
+  if(move&&Finance.missing(r))throw Error(Finance.missing(r))
+  return {...r,...Finance.fields(r),feeCents:Math.round(Number(fee)*100)}
+}
+function applyFee(rows,row,fee){
+  const old=rows.find(x=>x.feeOf===row.id)
+  if(!fee)return old?rows.filter(x=>x!==old):rows
+  const entry=Finance.fee(row,fee)
+  return old?rows.map(x=>x===old?{...entry,id:old.id}:x):[...rows,entry]
+}
 function fundingField(id,value='',filter=false){
   const used=book.rows.map(r=>r.funding||unknown)
-  const preferred=['农业银行储蓄卡','工商银行储蓄卡','农业银行信用卡','工商银行信用卡','零钱','余额','零钱通','余额宝','花呗','银行卡','信用卡','储蓄卡','农业银行','工商银行']
+  const preferred=[...(book.accounts||[]).map(x=>x.id),'农业银行储蓄卡','工商银行储蓄卡','农业银行信用卡','工商银行信用卡','零钱','余额','零钱通','余额宝','花呗','银行卡','信用卡','储蓄卡','农业银行','工商银行']
   const items=filter?[...new Set([...used,...used.map(Accounts.key)])]:[...new Set([...preferred,...used.filter(x=>x!==unknown),...Ledger.fundings,value].filter(Boolean))]
-  const choices=[['',filter?'全部方式':unknown],...items.map(v=>[v,Accounts.label(v)])]
+  const choices=[['',filter?'全部方式':unknown],...items.map(v=>[v,Accounts.label(v,book)])]
   return '<label>扣款或到账账户<select id="'+id+'">'+opts(choices,value||'')+'</select></label>'
 }
 function fundingView(rows,type='expense'){
@@ -4825,13 +5921,13 @@ function fundingView(rows,type='expense'){
   const list=[...groups.values()].sort((a,b)=>b.amount-a.amount).map((a,i)=>({...a,color:a.key===unknown?'#9697a7':colors[i%colors.length]}))
   const graph=masked?'':'<div class="fundbar" aria-hidden="true">'+list.map(r=>'<i style="background:'+r.color+';width:'+r.amount/total*100+'%"></i>').join('')+'</div>'
   return '<section class="section fundview"><div class="row"><h2 class="grow">'+(incoming?'收入到账':'钱从哪里扣')+'</h2><small>'+(incoming?'合计 ':'退款前 ')+cash(total)+'</small></div>'+graph+
-    list.map(r=>btn(incoming?'incomeFund':'fund','<i class="dot" style="background:'+r.color+'"></i><span class="grow">'+e(Accounts.label(r.key))+' <small>'+r.n+' 笔</small></span><b>'+cash(r.amount)+'</b>'+icon('ChevronRight'),'menuitem funding',r.key)).join('')+
+    list.map(r=>btn(incoming?'incomeFund':'fund','<i class="dot" style="background:'+r.color+'"></i><span class="grow">'+e(Accounts.label(r.key,book))+' <small>'+r.n+' 笔</small></span><b>'+cash(r.amount)+'</b>'+icon('ChevronRight'),'menuitem funding',r.key)).join('')+
     (groups.has(unknown)?'<p class="subhint">未标明的账户可点进明细补充。</p>':'')+'</section>'
 }
 async function parsePhoneFile(f){
   const bytes=Uint8Array.from(atob(f.body),c=>c.charCodeAt(0))
   const {rows,sourceHint}=await BillFiles.read(new File([bytes],f.name))
-  return Ledger.parse(rows,sourceHint)
+  return Ledger.parse(rows,sourceHint,true)
 }
 window.parseForPhone=async files=>{
   const result=[]
@@ -4902,24 +5998,30 @@ async function commitInbox(){
 }
 
 ;
-// 账户余额独立于所选月份。未录入与真实零余额分别展示。
+// 账户管理展示当前读数。月报按月末截止，未录入的账户始终与真实零余额分开。
+function snapshotTime(r){
+  const t=r.timePrecision==='day'?r.date.slice(0,10):r.timePrecision==='minute'?r.date.slice(0,16):r.date
+  const note=r.trustedTime===false||r.timePrecision==='estimated'&&!r.trustedTime?'时间待核':
+    r.timePrecision==='estimated'?'照片时间':r.timePrecision==='day'?'仅日期':r.timePrecision==='minute'?'精确到分':'精确到秒'
+  return t+' · '+note
+}
 function balancePrompt(){
   const list=book.balanceHints
-  return btn('balanceHint',icon('Wallet')+'<span class="grow">'+(list[0].suggested?'确认'+e(Accounts.label(list[0].suggested)):'选择余额账户')+(list.length>1?' · '+list.length+' 张':'')+'</span><b>'+cash(list[0].cents)+'</b>'+icon('ChevronRight'),'menuitem walletStrip')
+  return btn('balanceHint',icon('Wallet')+'<span class="grow">'+(list[0].suggested?'确认'+e(Accounts.label(list[0].suggested,book)):'选择余额账户')+(list.length>1?' · '+list.length+' 张':'')+'</span><b>'+cash(list[0].cents)+'</b>'+icon('ChevronRight'),'menuitem walletStrip')
 }
 function chooseBalanceHint(){
   const h=book.balanceHints?.[0]
   if(!h)return openAccounts()
-  const options=Accounts.common.map(f=>btn('assignBalance',(h.suggested===f?'确认':'')+e(Accounts.label(f))+icon('ChevronRight'),'menuitem',f)).join('')
-  sheet('选择余额账户','<div class="walletTotal"><small>'+e(h.date)+'</small><strong>'+cash(h.cents)+'</strong></div>'+options+
-    '<label>其他账户<select id="moreBalance">'+opts([['','请选择'],...Accounts.all.filter(f=>!Accounts.common.includes(f)).map(f=>[f,Accounts.label(f)])],'')+'</select></label>'+
+  const options=Finance.defaults.map(f=>btn('assignBalance',(h.suggested===f?'确认':'')+e(Accounts.label(f,book))+icon('ChevronRight'),'menuitem',f)).join('')
+  sheet('选择余额账户','<div class="walletTotal"><small>'+e(snapshotTime(h))+'</small><strong>'+cash(h.cents)+'</strong></div>'+options+
+    '<label>其他账户<select id="moreBalance">'+opts([['','请选择'],...Finance.keys(book).filter(f=>!Finance.defaults.includes(f)).map(f=>[f,Accounts.label(f,book)])],'')+'</select></label>'+
     '<p class="attention" id="balanceHintMsg"></p>'+btn('assignBalance','忽略这张','link full',''))
   by('moreBalance').onchange=ev=>{if(ev.target.value)assignBalanceHint(ev.target.value).catch(error)}
 }
 async function assignBalanceHint(f){
   const [h,...balanceHints]=book.balanceHints
-  const result=f?Accounts.apply(book,[{...h,funding:f}]):{book}
-  if(result.skipped){by('balanceHintMsg').textContent='该账户已有相同时间或更新的余额。';return}
+  const result=f?Accounts.apply(book,[{...h,funding:f,hint:true}],new Date(),true):{book}
+  if(result.skipped){by('balanceHintMsg').textContent='已有同一时间的其他余额，请核对后再录入。';return}
   await updateAccounts({...result.book,balanceHints})
   if(panel.open&&balanceHints.length)chooseBalanceHint()
 }
@@ -4930,25 +6032,51 @@ function chooseBalancePhoto(f,balanceOnly=true){
   by('album').click()
 }
 function walletStrip(){
-  const {list,sum}=Accounts.report(book)
-  return btn('accounts',icon('Wallet')+'<span class="grow">当前余额估算</span><b>'+(list.length?cash(sum):'识别余额')+'</b>'+icon('ChevronRight'),'menuitem walletStrip')
+  const {list,sum,missing}=periodReport()
+  const title=month===nowMonth()?'当前余额估算':'月末余额估算'
+  return btn('accounts',icon('Wallet')+'<span class="grow">'+title+(list.length&&missing?.length?' · 部分账户':'')+'</span><b>'+(list.length?cash(sum):month===nowMonth()?'识别余额':'暂无数据')+'</b>'+icon('ChevronRight'),'menuitem walletStrip')
 }
 function openAccounts(){
-  const {list,sum,uncertain,unknown}=Accounts.report(book)
+  const {list,sum,uncertain,unknown,missing,discrepancies}=Accounts.report(book)
   const balances=new Map(list.map(b=>[b.funding,b]))
-  const keys=[...new Set([...Accounts.common,...balances.keys()])]
+  const keys=[...new Set([...Finance.defaults,...(book.accounts||[]).map(a=>a.id),...balances.keys(),...missing])]
   const items=keys.map(f=>{
     const r=balances.get(f)
-    const note=r?(r.timePrecision==='estimated'?'约 ':'')+r.date.slice(r.date.startsWith(today().slice(0,4))?5:0,16)+(r.uncertain?' · 时间重叠':''):''
-    return btn('editBalance',accountMark(f)+'<span class="grow">'+e(Accounts.label(f))+
+    const note=r?[r.date.slice(r.date.startsWith(today().slice(0,4))?5:0,16),r.estimated?'时间待核':'',r.uncertain?'时间重叠':'',
+      discrepancies.some(d=>d.funding===f)?'有差额':''].filter(Boolean).join(' · '):''
+    return btn('editBalance',accountMark(f)+'<span class="grow">'+e(Accounts.label(f,book))+
       (note?'<small>'+e(note)+'</small>':'')+'</span>'+(r?'<b>'+cash(r.value)+'</b>':'<span class="muted">未录入</span>')+icon('ChevronRight'),'menuitem accountItem',f)
   }).join('')
   sheet('我的账户',(!demo&&book.balanceHints?.length?balancePrompt():'')+'<div class="walletTotal"><small>已录 '+list.length+' 个账户 · 当前估算合计</small><strong>'+
     (list.length?cash(sum):'—')+'</strong></div>'+
     (demo?'':btn('photos',albumIcon+' 从相册更新余额','primary full walletScan','balances'))+items+
-    (list.length<Accounts.all.length?btn('editBalance',icon('Plus')+' 其他账户','link otherAccount'):'')+
-    (list.length?'<p class="subhint">余额按上次更新后的收支估算，不随月份切换。</p>':'')+
+    '<div class="actions">'+btn('configureAccount',icon('Plus')+' 自定义账户','link otherAccount')+
+    (Accounts.all.some(f=>!keys.includes(f))?btn('editBalance','其他银行','link otherAccount'):'')+'</div>'+
     (unknown||uncertain?'<p class="banner warn">'+[unknown?unknown+' 笔账户未明确':'',uncertain?uncertain+' 笔与余额时间重叠':''].filter(Boolean).join('，')+'，未调整余额。</p>':''))
+}
+function configureAccount(f){
+  const account=book.accounts?.find(a=>a.id===f)
+  const custom=!f||Finance.custom(f)
+  sheet(!f?'新建账户':Accounts.label(f,book),
+    (custom?'<label>账户名<input id="accountName" maxlength="24" placeholder="如 日常备用金" value="'+e(account?.name)+'"></label>':'')+
+    '<label>匹配银行卡尾号（可选）<input id="accountTail" type="text" maxlength="4" inputmode="numeric" autocomplete="off" placeholder="'+
+      (account?.tailHash?'已设置，留空保留原尾号':'四位尾号')+'"></label>'+
+    (account?.tailHash?'<label class="previewcheck"><input type="checkbox" id="clearTail">移除尾号匹配</label>':'')+
+    '<p class="attention" id="accountWarning" role="alert"></p><div class="actions">'+btn('accounts','取消','secondary')+btn('saveAccount','保存','primary',f)+'</div>')
+  if(by('clearTail'))by('clearTail').onchange=ev=>{by('accountTail').disabled=ev.target.checked}
+}
+async function saveAccount(f){
+  const id=f||'custom:'+uid()
+  const tail=by('clearTail')?.checked?'':by('accountTail').value.trim()
+  const old=book.accounts?.find(a=>a.id===id)
+  let next
+  try{
+    next=Finance.configure(book,id,by('accountName')?.value,tail)
+    if(!tail&&!by('clearTail')?.checked&&old?.tailHash){
+      next={...next,accounts:next.accounts.map(a=>a.id===id?{...a,tailHash:old.tailHash}:a)}
+    }
+  }catch(err){by('accountWarning').textContent=err.message;return}
+  await updateAccounts(next)
 }
 function balanceAmount(id,cents){
   return '<input id="'+id+'" aria-label="余额（元）" type="text" inputmode="decimal" maxlength="13" placeholder="0.00" value="'+(cents==null?'':(cents/100).toFixed(2))+'">'
@@ -4962,21 +6090,53 @@ function balanceInput(amountId,dateId){
   if(!/^\d{1,10}(\.\d{1,2})?$/.test(raw)||!BookSchema.validDate(date)||date>Accounts.stamp(new Date()))return null
   return {date,cents:Math.round(+raw*100)}
 }
+function snapshotDetails(records,gaps){
+  const history=records.map(x=>'<div class="hist"><span>'+e(snapshotTime(x))+'<small>'+cash(x.cents)+
+    (x.superseded?' · 已更正':x.anchorId?' · 交易后余额':'')+'</small></span><button type="button" class="link" data-snapshot="'+x.index+
+    '" aria-label="撤销 '+e(x.date)+' 的快照">撤销</button></div>').join('')
+  const warnings=gaps.map(d=>'<div class="hist"><span>'+e(d.fromDate)+' 至 '+e(d.date)+'<small>'+e(d.reason)+'</small></span></div>'+
+    line('账本推算',cash(d.expected))+line('快照余额',cash(d.actual))+line('差额',(d.delta>0?'+':'')+cash(d.delta))).join('')
+  return (gaps.length?'<details><summary>检查差额 · '+gaps.length+' 处'+icon('ChevronRight')+'</summary>'+warnings+
+    '<p>采用快照余额，差额不会生成交易。</p></details>':'')+
+    (records.length?'<details id="snapshotHistory"><summary>历史快照 · '+records.length+' 份'+icon('ChevronRight')+'</summary>'+history+'</details>':'')
+}
 function editBalance(f){
   if(masked)return sheet('金额已隐藏','<p class="bodycopy">请先在首页显示金额，再校准余额。</p>'+btn('accounts','返回','secondary full'))
-  const list=Accounts.report(book).list
+  const {list,missing,discrepancies}=Accounts.report(book)
   const r=list.find(x=>x.funding===f)
-  const more=Accounts.all.filter(k=>!list.some(x=>x.funding===k))
-  const details=r?line('余额之后收入',cash(r.income))+line('支出',cash(r.expense))+line('退款',cash(r.refund))+line('当前估算',cash(r.value)):''
-  sheet(f?Accounts.label(f):'添加账户',(f?'':'<label>账户<select id="balanceName">'+opts(more.map(k=>[k,Accounts.label(k)]),more[0])+'</select></label>')+
-    (!demo?btn('balancePicker',albumIcon+' 识别余额截图','primary full walletScan',f):'')+
-    details+'<details class="balanceManual"><summary>手动校准</summary><label>校准余额（元）'+balanceAmount('balanceAmount',r?.cents)+'</label>'+
+  const records=Accounts.records(book,f)
+  const more=Accounts.all.filter(k=>!Finance.defaults.includes(k)&&!missing.includes(k)&&!list.some(x=>x.funding===k)&&!book.accounts?.some(a=>a.id===k))
+  const details=r?'<div class="walletTotal"><small>当前估算</small><strong>'+cash(r.value)+'</strong></div>'+
+    '<small class="muted">'+e(snapshotTime(r))+'</small>'+line('快照余额',cash(r.cents))+
+    [['收入',r.income],['支出',r.expense],['退款',r.refund],['转入',r.transferIn],['转出',r.transferOut]]
+      .filter(([,n])=>n).map(([name,n])=>line(name,cash(n))).join('')+
+    (r.uncertain?'<p class="banner warn">'+r.uncertain+' 笔与快照时间重叠，未调整余额。</p>':''):''
+  const canMatch=f&&(Finance.custom(f)||Ledger.bankOf(f))
+  sheet(f?Accounts.label(f,book):'其他银行',(f?'':'<label>账户<select id="balanceName">'+opts(more.map(k=>[k,Accounts.label(k,book)]),more[0])+'</select></label>')+
+    details+(!demo?btn('balancePicker',albumIcon+' 识别余额截图','primary full walletScan',f):'')+
+    snapshotDetails(records,discrepancies.filter(d=>d.funding===f))+
+    (canMatch?btn('configureAccount',(Finance.custom(f)?'名称与尾号匹配':'银行卡尾号匹配')+icon('ChevronRight'),'menuitem',f):
+      !f?'<button type="button" class="menuitem" id="bankTail">银行卡尾号匹配'+icon('ChevronRight')+'</button>':'')+
+    '<details class="balanceManual"><summary>手动校准</summary><label>校准余额（元）'+balanceAmount('balanceAmount',r?.cents)+'</label>'+
     '<label>余额时间'+balanceDate('balanceDate',r?.date||Accounts.stamp(new Date()))+'</label>'+
     (r?btn('stampNow','改用现在的时间'):'')+
-    '<p class="subhint">更新余额不会新增收入或支出。</p><p class="attention" id="balanceWarning" role="alert"></p>'+
+    '<p class="subhint">'+(r?'校准会替代该时刻及之后的快照，可撤销。':'更新余额不会新增收入或支出。')+'</p><p class="attention" id="balanceWarning" role="alert"></p>'+
     '<div class="actions">'+btn('accounts','返回','secondary')+btn('setBalance','保存余额','primary',f)+'</div></details>'+
     (r?.previous?btn('restoreBalance','恢复上次余额 '+cash(r.previous.cents),'link full',f):'')+
-    (r?btn('forgetBalance','移除余额','link full danger',f):''))
+    (records.length?btn('forgetBalance','移除全部快照','link full danger',f):''))
+  if(!f)by('bankTail').onclick=()=>configureAccount(by('balanceName').value)
+  if(records.length)by('snapshotHistory').onclick=ev=>{
+    const button=ev.target.closest('[data-snapshot]')
+    if(!button)return
+    const selected=records.find(x=>x.index===Number(button.dataset.snapshot))
+    const source=book
+    sheet('撤销这份快照？',line(selected.date,cash(selected.cents))+'<p class="bodycopy">保留所有交易，按剩余快照重新计算余额。</p>'+
+      '<div class="actions">'+btn('editBalance','取消','secondary',f)+'<button class="secondary danger" type="button" id="removeSnapshot">撤销</button></div>')
+    by('removeSnapshot').onclick=()=>{
+      if(book!==source)return openAccounts()
+      updateAccounts(Accounts.removeSnapshot(book,selected.index)).catch(error)
+    }
+  }
 }
 async function updateAccounts(next){
   if(saving)return
@@ -4996,21 +6156,18 @@ function setBalance(f){
   return updateAccounts(result.book)
 }
 function revertBalance(f,undo){
-  const next=book.balances.flatMap(r=>r.funding!==f?[r]:undo&&r.previous?[r.previous]:[])
-  return updateAccounts({...book,balances:next})
+  return updateAccounts(Accounts.revert(book,f,undo))
 }
-// 相册可混选余额和流水，保留各张候选供更正时间，同账户最多选一张。
+// 同一账户可补录多个不同时间的读数。只向用户展示还未保存的候选。
 async function showBalanceReview(s){
-  const groups=new Set(),old=new Map((book.balances||[]).map(b=>[b.funding,b]))
+  const old=book.snapshots?.length?book.snapshots:Accounts.migrate(book).snapshots||[]
   const rows=[]
   s.balances.sort((a,b)=>b.date.localeCompare(a.date))
   for(const b of s.balances){
-    const latest=old.get(b.funding)
-    if(latest&&(b.date<latest.date||b.date===latest.date&&b.cents===latest.cents||
-      b.photoKey&&[latest.photoKey,latest.previous?.photoKey].includes(b.photoKey)))continue
-    if(b.funding&&rows.some(t=>t.funding===b.funding&&t.date===b.date&&t.cents===b.cents))continue
-    b.checked=!!b.funding&&!groups.has(b.funding)&&b.date!==latest?.date&&!b.conflict&&!b.mismatch
-    groups.add(b.funding)
+    const same=t=>b.photoKey&&t.photoKey===b.photoKey||b.funding&&t.funding===b.funding&&t.date===b.date&&t.cents===b.cents
+    if(old.some(same)||rows.some(same))continue
+    b.checked=!!b.funding&&!b.conflict&&!b.mismatch&&!b.needsReview&&!old.some(t=>t.funding===b.funding&&t.date===b.date)&&
+      !rows.some(t=>t.funding===b.funding&&t.date===b.date)&&!(b.timePrecision==='estimated'&&!b.trustedTime)
     rows.push(b)
   }
   s.balanceSkipped=(s.balanceSkipped||0)+s.balances.length-rows.length
@@ -5022,32 +6179,36 @@ async function showBalanceReview(s){
     if(!b.funding||b.needsReview)return '待确认账户'
     return b.timePrecision==='estimated'&&!b.trustedTime?'时间待核':'已读到时间'
   }
+  const choices=[['','请选择账户'],...Finance.keys(book).map(f=>[f,Accounts.label(f,book)])]
   const contents=rows.map((b,i)=>'<div class="balanceRow"><label class="balancePick"><input class="balanceCheck" type="checkbox" value="'+i+'" '+(b.checked?'checked':'')+'>'+
     '图 '+(b.pic+1)+'<small>'+note(b)+'</small></label>'+
-    balanceAmount('ba'+i,b.cents)+'<select class="chooseBalance" aria-label="第 '+(b.pic+1)+' 张的账户">'+opts([['','请选择账户'],...Accounts.all.map(f=>[f,Accounts.label(f)])],b.funding)+'</select>'+balanceDate('bd'+i,b.date)+'</div>').join('')
-  sheet('核对余额',(feedback(s).length?'<p class="subhint">'+e(feedback(s).join('　'))+'</p>':'')+updatedBalances(s)+'<p class="subhint">每个账户选一张，更新余额不增加收支。</p>'+contents+
+    balanceAmount('ba'+i,b.cents)+'<select class="chooseBalance" aria-label="第 '+(b.pic+1)+' 张的账户">'+opts(choices,b.funding)+'</select>'+balanceDate('bd'+i,b.date)+'</div>').join('')
+  sheet('核对余额',(feedback(s).length?'<p class="subhint">'+e(feedback(s).join('　'))+'</p>':'')+updatedBalances(s)+
+    '<p class="subhint">较早的余额只补入历史。请确认截图时间。</p>'+contents+
     '<div class="checkbottom"><div id="balanceSum" role="status"></div>'+btn('confirmBalances','更新余额','primary full')+
     btn('skipBalances',s.rows.length?'跳过余额，继续导入收支':'取消','link full')+'</div>')
   const checks=[...panel.querySelectorAll('.balanceCheck')]
   function refresh(){
-    let n=0,total=0,bad=false
+    const selected=new Set(),dates=new Set()
+    let problem=''
     checks.forEach((box,i)=>{
       if(!box.checked)return
       const x=balanceInput('ba'+i,'bd'+i)
-      if(!x||!rows[i].funding||old.get(rows[i].funding)?.date>x.date)bad=true
-      else{total+=x.cents;n++}
+      const f=rows[i].funding
+      if(!x||!f){problem='请选择账户并检查金额和时间';return}
+      const id=f+'|'+x.date
+      if(dates.has(id)||old.some(t=>t.funding===f&&t.date===x.date))problem='该账户同一时间已存在快照，请检查时间'
+      dates.add(id)
+      selected.add(f)
     })
-    by('balanceSum').textContent=bad?'请选择账户并检查金额，时间不能早于已录余额':n?'已选 '+n+' 个账户 · '+cash(total):'请选择余额'
-    panel.querySelector('[data-act="confirmBalances"]').disabled=bad||!n
+    by('balanceSum').textContent=problem||(selected.size?'已选 '+selected.size+' 个账户 · '+dates.size+' 份快照':'请选择余额')
+    panel.querySelector('[data-act="confirmBalances"]').disabled=!!problem||!selected.size
   }
-  checks.forEach((box,i)=>box.onchange=()=>{
-    if(box.checked)checks.forEach((x,j)=>{if(j!==i&&rows[i].funding===rows[j].funding)x.checked=false})
-    refresh()
-  })
+  checks.forEach(box=>box.onchange=refresh)
   panel.querySelectorAll('.chooseBalance').forEach((x,i)=>x.onchange=()=>{
     rows[i].funding=x.value
     checks[i].checked=!!x.value
-    checks[i].onchange()
+    refresh()
   })
   panel.querySelectorAll('.balanceRow input:not([type="checkbox"])').forEach(x=>x.oninput=refresh)
   refresh()
@@ -5061,22 +6222,28 @@ async function commitBalances(skip){
     if(!by('ba'+i).closest('.balanceRow').querySelector('input').checked)return
     const x=balanceInput('ba'+i,'bd'+i)
     if(!x)throw Error('余额或时间无效。')
-    items.push({...b,...x,timePrecision:b.date===x.date?b.timePrecision:'second'})
+    items.push({...b,...x,...(b.date!==x.date?{timePrecision:'second',trustedTime:true}:{})})
   })
   const result=Accounts.apply(book,items,new Date(),true)
-  if(result.updates.length){
+  if(result.updates.length||result.archived){
     saving=true
-    try{await write(result.book);book=result.book;render()}finally{saving=false}
+    try{
+      await write(result.book)
+      book=result.book
+      if(result.updates.length)month=nowMonth()
+      render()
+    }finally{saving=false}
     if(!visibleAlbum(s))return
   }
   for(const r of result.updates)s.updated.add(r.funding)
+  s.balanceArchived=(s.balanceArchived||0)+result.archived
   s.balanceSkipped+=result.skipped+result.duplicate
   balanceFeedback(s)
   nextPhotoReview(s)
 }
 
 ;
-// 本次选择只保留在内存，账本仅写入结构化字段。
+// 图片只保留在选择会话的内存里。账本及待核验列表仅写入结构化字段。
 let albumSession, previewURL
 const visibleAlbum=s=>s===albumSession&&panel.open
 function clearPreview(){
@@ -5170,7 +6337,7 @@ async function prepareEngine(mode,file){
             const hint=s.files.length===1&&snap.items.length===1?s.hint:''
             const mismatch=!!(found&&hint&&found!==hint)
             s.balances.push({...b,funding:found||hint,needsReview:b.needsReview||mismatch,
-              mismatch,trustedTime,pic:i,photoKey:key?key+'-'+j:''})
+              mismatch,trustedTime:b.timePrecision!=='estimated',pic:i,photoKey:key?key+'-'+j:''})
           }
         }else{
           s.skipped+=bills.skipped
@@ -5209,7 +6376,7 @@ function scanIssues(s){
   return Array.from(groups,([reason,pics])=>'图 '+pics.join('、')+' · '+reason)
 }
 function feedback(s){
-  return [s.balanceInfo,s.added?'已入账 '+s.added+' 笔'+(s.sum?' · 支出 '+cash(s.sum):'')+(s.income?' · 收入 '+cash(s.income):''):'',
+  return [s.balanceInfo,s.balanceArchived?'已补录 '+s.balanceArchived+' 个历史余额':'',s.added?'已入账 '+s.added+' 笔'+(s.sum?' · 支出 '+cash(s.sum):'')+(s.income?' · 收入 '+cash(s.income):''):'',
     ...(s.flow||[]),
     s.duplicates?'已跳过 '+s.duplicates+' 笔重复':'',
     ...scanIssues(s),
@@ -5227,7 +6394,7 @@ function donePhotos(s){
     (s.bad.length?btn('photoRetry','重新选图','link full'):''))
 }
 async function routePhotos(s){
-  const options=Intake.check(book,s.rows)
+  const options=Intake.check(book,s.rows,new Date(),s.balances)
   const auto=[],review=[]
   s.duplicates=0
   for(const r of s.rows){
@@ -5239,26 +6406,40 @@ async function routePhotos(s){
     if(d.distinctLine)r.distinctLine=true
     review.push(r)
   }
-  const nextBills=Intake.syncDuplicates(Intake.batch(book,auto,'相册截图',new Date(),options),options)
+  const nextBills=Intake.syncDuplicates(Intake.batch(book,auto,s.fromFile?'对账文件':'相册截图',new Date(),options),options)
   const plan=Accounts.plan(nextBills,s.balances)
-  const result=Accounts.apply(nextBills,plan.auto)
-  const next=result.book
+  const result=Accounts.apply(nextBills,[...plan.auto,...plan.history])
+  let next=result.book
+  s.balanceArchived=result.archived
+  // 待核验只保存结构化字段，关闭面板仍可处理。按截图行或表格行标识挡住重复导入。
+  const existing=Intake.outstanding(next,allDrafts).flatMap(d=>d.rows||[d])
+  const key=x=>x.photoKey||x.fileId
+  const savedKeys=new Set(existing.map(key).filter(Boolean))
+  const fresh=review.filter(r=>!key(r)||!savedKeys.has(key(r)))
+  if(fresh.length){
+    const draft=Finance.secureDraft({uid:'review-'+uid(),type:'list',smartList:true,
+      rows:fresh.map(r=>({...r,dataSource:r.dataSource||'相册截图',reason:options.get(r).reason||r.reason||'请核对交易信息'}))})
+    next={...next,reviewQueue:[...(next.reviewQueue||[]),draft]}
+    s.queueId=draft.uid
+  }
   // 选中已经导过的图时，结果里仍列出对应账户的当前余额，不拿旧截图覆盖它。
   const pendingRows=new Set(plan.review)
   s.kept=new Set(s.balances.filter(r=>r.funding&&!pendingRows.has(r)).map(r=>r.funding))
   s.balances=plan.review
-  s.balanceSkipped=plan.skipped+result.skipped+result.duplicate
+  s.balanceSkipped=plan.skipped-plan.history.length+result.skipped+result.duplicate
   s.updated=new Set(result.updates.map(r=>r.funding))
   for(const b of nextBills.balances||[])if(b.anchorId&&!(book.balances||[]).includes(b))s.updated.add(b.funding)
   if(next!==book){
     saving=true
     try{
+      next=Finance.migrate(next)
       await write(next)
       book=next
       pending=Intake.outstanding(book,allDrafts)
       if(auto.length){month=months(auto)[0];reset()}
-      s.added=auto.length;s.sum=totals(auto).net;s.income=totals(auto).income
-      s.flow=Accounts.summary(auto).map(g=>[Accounts.label(g.funding),g.income?'收入 '+cash(g.income):'',g.expense?'支出 '+cash(g.expense):''].filter(Boolean).join(' · '))
+      if(result.updates.length)month=nowMonth()
+      s.added=auto.length;s.sum=totals(auto).net+auto.reduce((n,r)=>n+(r.feeCents||0),0);s.income=totals(auto).income
+      s.flow=Accounts.summary(auto).map(g=>[Accounts.label(g.funding,book),g.income?'收入 '+cash(g.income):'',g.expense?'支出 '+cash(g.expense):''].filter(Boolean).join(' · '))
       render()
     }finally{saving=false}
     if(!visibleAlbum(s))return
@@ -5274,7 +6455,7 @@ function updatedBalances(s){
   if(!rows.length)return ''
   return '<div class="balanceResult">'+rows.map(r=>{
     const kept=s.updated.has(r.funding)?'':'<small>已保留</small>'
-    return '<div>'+accountMark(r.funding)+'<span>'+e(Accounts.label(r.funding))+'</span>'+kept+'<b>'+cash(r.value)+'</b></div>'
+    return '<div>'+accountMark(r.funding)+'<span>'+e(Accounts.label(r.funding,book))+'</span>'+kept+'<b>'+cash(r.value)+'</b></div>'
   }).join('')+'</div>'
 }
 function balanceFeedback(s){
@@ -5299,9 +6480,10 @@ function photoCheck(){
         const match=hit&&!masked?[hit.merchant,hit.date?.slice(0,19),cash(hit.cents)].filter(Boolean).join(' · '):''
         r.warning=result.reason+(match?' 对照记录　'+match:'')
       }
+      else if(Finance.missing(r))r.warning=Finance.missing(r)
       else if(r.reason&&!r.needsDate)r.warning=r.reason
       else if(!s.drafts&&book.smartCapture!==false&&!r.needsDate)r.warning=result.reason
-    }catch{r.state='incomplete'}
+    }catch{r.state='incomplete';r.warning=result.reason||'请补全商户、平台或金额'}
     if(['exact','conflict','incomplete'].includes(r.state))r.checked=false
     else if(was!==r.state||r.checked===undefined)r.checked=r.state==='ok'
   }
@@ -5336,20 +6518,32 @@ function showPhotos(scroll=0){
   const status={incomplete:'待补充',possible:'疑似重复',conflict:'订单信息冲突',ok:''}
   const list=rows.map((r,i)=>{
     const locked=r.state==='conflict'||r.state==='incomplete'
-    const meta=[s.drafts?'草稿 '+(r.pic+1):'图 '+(r.pic+1),r.source,Accounts.label(r.funding),r.kind!=='expense'?names[r.kind]:''].filter(Boolean)
+    const account=Finance.isMove(r)?Accounts.label(r.fromAccount,book)+' → '+Accounts.label(r.toAccount,book):Accounts.label(r.funding,book)
+    const meta=[(s.drafts?'草稿 ':s.fromFile?'文件 ':'图 ')+(r.pic+1),r.source,account,r.kind!=='expense'?names[r.type||r.kind]:''].filter(Boolean)
     const date=r.date.slice(0,10)+(r.date.endsWith(' 00:00:00')?'':r.date.slice(10,16))+(r.needsDate?' · 待核日期':'')
     return '<div class="photoRow"><input type="checkbox" class="photoPick" value="'+i+'" aria-label="选择第 '+(i+1)+' 笔" '+(locked?'disabled':'')+(r.checked?' checked':'')+'>'+
       btn('editphoto','<span class="row"><b class="grow">'+e(r.merchant||'补充商户')+'</b><strong>'+(r.kind==='expense'?'−':r.kind==='neutral'?'':'+')+cash(r.cents)+'</strong></span>'+
         '<small>'+e(meta.join(' · '))+'</small><small>'+e(date)+(status[r.state]?' <span class="attention">'+status[r.state]+'</span>':'')+'</small>'+(r.warning?'<small class="attention">'+e(r.warning)+'</small>':''),'photoDetail',i)+'</div>'
   }).join('')
   sheet(s.drafts?'集中核对':'核对账单',
-    '<div class="photoTools"><b>'+(s.drafts?s.group.length+' 份':s.files.length+' 张')+' · '+rows.length+' 笔</b>'+btn('photoAll','全选')+'</div>'+
+    '<div class="photoTools"><b>'+(s.drafts?s.group.length+' 份':s.fromFile?s.fileCount+' 份':s.files.length+' 张')+' · '+rows.length+' 笔</b>'+btn('photoAll','全选')+'</div>'+
     (issues.length?'<p class="banner warn">'+e(issues.join('　'))+'</p>':'')+
     (missing?'<label>补全 '+missing+' 笔未知平台<select id="photoSource">'+opts([['','请选择'],...same(sourceList)],'')+'</select></label>':'')+
     dateFields(rows)+
+    (rows.some(r=>r.kind!=='neutral')?'<label>批量指定所选账户<select id="batchFund">'+opts([['','选择扣款或到账账户'],...Finance.keys(book).map(f=>[f,Accounts.label(f,book)])],'')+'</select></label>':'')+
     '<div id="photoRows">'+list+'</div>'+
     (s.drafts&&s.group.length===1?btn('ignore','忽略这组记录','link danger',s.group[0].uid):'')+
     '<div class="checkbottom"><div id="photoSum" role="status"></div>'+btn('photoCommit','确认导入','primary full')+'</div>')
+  if(by('batchFund'))by('batchFund').onchange=ev=>{
+    const f=ev.target.value
+    if(!f)return
+    for(const r of rows)if(r.checked&&r.kind!=='neutral'){
+      if(Accounts.cashKey(r.funding)!==f){delete r.afterBalance;delete r.tailHash}
+      Object.assign(r,{funding:f,userAssigned:true,fundingEvidence:'手动指定',accountConflict:false,reason:''})
+      Object.assign(r,Finance.fields(r))
+    }
+    showPhotos(panel.scrollTop)
+  }
   if(missing)by('photoSource').onchange=ev=>{
     if(!ev.target.value)return
     rows.filter(r=>!r.source).forEach(r=>r.source=ev.target.value)
@@ -5398,11 +6592,13 @@ function photoTotals(){
   all.disabled=!ready.length&&!chosen.length
   all.textContent=!ready.some(r=>!r.checked)&&chosen.length?'取消全选':'全选'
   const need=chosen.some(r=>r.needsDate)
-  const direct=canApplyAndSave()
+  const missing=chosen.some(r=>Finance.missing(r))
+  const direct=!missing&&canApplyAndSave()
+  if(by('batchFund'))by('batchFund').disabled=!chosen.length
   for(const b of panel.querySelectorAll('[data-act="albumDay"]'))b.textContent=direct?'确认日期并导入':'应用日期'
   add.hidden=direct
-  add.disabled=!chosen.length||need
-  add.textContent=need?'请先确认日期':'确认导入 '+chosen.length+' 笔'
+  add.disabled=!chosen.length||need||missing
+  add.textContent=need?'请先确认日期':missing?'请补全资金账户':'确认导入 '+chosen.length+' 笔'
   by('photoSum').textContent=chosen.length?'净支出 '+cash(t.net)+(t.income?'　收入 '+cash(t.income):''):rows.every(r=>r.state==='exact')?'已有相同订单':'尚未选择'
 }
 function photoEditor(i){
@@ -5414,22 +6610,26 @@ function photoEditor(i){
     (previewURL?'<details class="preview"><summary>查看第 '+(r.pic+1)+' 张原图</summary><img alt="所选账单截图" loading="lazy" src="'+previewURL+'"></details>':'')+
     '<label>商户<input id="phName" maxlength="100" value="'+e(r.merchant)+'"></label>'+
     '<div class="pair"><label>金额（元）<input id="phCash" inputmode="decimal" value="'+(r.cents/100).toFixed(2)+'"></label>'+
-    '<label>类型<select id="phKind">'+opts(Object.entries(names),r.kind)+'</select></label></div>'+
+    '<label>类型<select id="phKind">'+opts(Object.entries(names),r.type||r.kind)+'</select></label></div>'+
     '<label>支付平台<select id="phSource">'+opts([['','请选择'],...same(sourceList)],r.source)+'</select></label>'+
-    fundingField('phFund',r.funding)+'<label>交易日期<input id="phDay" type="date" value="'+e(r.date.slice(0,10))+'"></label>'+
+    routingFields('phFund',r)+'<label>交易日期<input id="phDay" type="date" value="'+e(r.date.slice(0,10))+'"></label>'+
     '<label>交易时间<input id="phTime" type="time" step="1" value="'+(r.date.endsWith(' 00:00:00')?'':e(r.date.slice(11)))+'"></label>'+
     '<div id="phMsg" role="status"></div><div class="actions">'+btn('cancelphoto','返回','secondary',i)+btn('finishphoto','完成','primary',i)+'</div>')
+  watchType('phKind','phFund')
 }
 function finishPhoto(i,apply){
   const s=albumSession,r=s.rows[i]
   if(apply){
     const amount=by('phCash').value.trim(),platform=by('phSource').value
     const time=by('phTime').value||'00:00:00'
-    const row={...r,source:platform,kind:by('phKind').value,merchant:by('phName').value.trim(),
+    let route
+    try{route=readRoute('phFund',by('phKind').value)}catch(err){by('phMsg').textContent=err.message;return}
+    const row={...r,...route,source:platform,merchant:by('phName').value.trim(),userAssigned:true,accountConflict:false,
       cents:/^\d{1,10}(\.\d{1,2})?$/.test(amount)?Math.round(+amount*100):0,
-      date:by('phDay').value+' '+(time.length===5?time+':00':time),needsDate:false,funding:by('phFund').value}
+      date:by('phDay').value+' '+(time.length===5?time+':00':time),needsDate:false}
+    if(r.funding!==row.funding){delete row.tailHash;row.fundingEvidence='手动指定'}
     if(['source','date','funding','kind','cents','merchant'].some(k=>row[k]!==r[k]))delete row.afterBalance
-    if(r.source&&platform!==r.source)row.order=''
+    if(r.source&&platform!==r.source){row.order='';delete row.orderHash;delete row.fileId;delete row.id}
     row.timePrecision=!by('phTime').value?'day':time.length===5?'minute':'second'
     row.reason=''
     try{PhotoBatch.materialize(row,'check',uid(),book)}
@@ -5442,22 +6642,33 @@ async function savePhotos(){
   const s=albumSession
   if(!visibleAlbum(s)||demo||saving)return
   const rows=s.rows.filter(r=>r.checked)
-  if(!rows.length||rows.some(r=>r.needsDate||['exact','incomplete','conflict'].includes(r.state)))return
-  const batch=uid()
-  const added=rows.map(r=>{
-    const item=PhotoBatch.materialize(r,batch,uid(),book)
-    if(s.drafts)item.note=item.note.replace('相册识别','快捷指令')
-    return item
-  })
-  const history={id:batch,source:s.drafts?'快捷指令':'相册截图',date:today(),n:added.length}
-  const updated={...book,rows:book.rows.concat(added),history:[history,...book.history]}
-  const next=Accounts.syncAfter(updated,added.map((row,i)=>({row,snapshot:rows[i].afterBalance}))).book
+  if(!rows.length||rows.some(r=>r.needsDate||Finance.missing(r)||['exact','incomplete','conflict'].includes(r.state)))return
+  const review=rows.map(r=>({...r,status:'confirmed',dataSource:r.dataSource||(s.drafts?'快捷指令':'相册截图')}))
+  const next=Intake.batch(book,review,s.fromFile?'对账文件':s.drafts?'集中核对':'相册截图')
+  const added=next.rows.slice(book.rows.length)
+  // 确认按原草稿归属处理。修改金额或日期后不能靠原交易内容查重来移除旧行。
   const old=pending
+  const keep=r=>{
+    const {checked,state,warning,key,parent,...item}=r
+    return {...item,dataSource:r.dataSource||(s.drafts?'快捷指令':'相册截图')}
+  }
   if(s.drafts){
-    // 只移走处理完的组。部分勾选时保留原草稿，已入账的行下次由查重排除。
-    const done=s.group.filter(d=>s.rows.filter(r=>r.parent===d.uid).every(r=>r.checked||r.state==='exact')).map(d=>d.uid)
-    next.seen=[...(book.seen||[]),...done]
-    pending=pending.filter(d=>!done.includes(d.uid))
+    const done=new Set(rows.map(r=>r.parent))
+    next.seen=[...new Set([...(book.seen||[]),...done])]
+    const rest=s.rows.filter(r=>done.has(r.parent)&&!r.checked)
+    const queue=(book.reviewQueue||[]).filter(d=>!done.has(d.uid))
+    for(const id of done){
+      const unselected=rest.filter(r=>r.parent===id).map(keep)
+      if(unselected.length)queue.push(Finance.secureDraft({uid:'review-'+uid(),type:'list',smartList:true,rows:unselected}))
+    }
+    if(queue.length||book.reviewQueue)next.reviewQueue=queue
+  }else if(next.reviewQueue?.length){
+    const edits=new Map(s.rows.map(r=>[r.photoKey||r.fileId,r]))
+    next.reviewQueue=next.reviewQueue.map(d=>Finance.secureDraft({...d,rows:d.rows.flatMap(r=>{
+      const key=r.photoKey||r.fileId,edit=key&&edits.get(key)
+      if(edit)return edit.checked?[]:[keep(edit)]
+      return d.uid===s.queueId?[]:[r]
+    })})).filter(d=>d.rows.length)
   }
   month=months(added)[0];reset()
   const income=sum(added,'income')
@@ -5469,27 +6680,36 @@ function draft(d={},pendingID=''){
   rawDraft={...d,pendingID}
   const date=d.date||today()+' '+new Date().toTimeString().slice(0,8)
   sheet(d.cents?'核对单笔详情':'手动补一笔',(d.cents?'<p class="banner">'+e(d.reason||'请核对金额、收支方向和交易时间。')+' 未识别到时间时默认使用当前时间。</p>':'')+
-  '<div class="compact"><label>平台<select id="dsrc">'+opts([['','请选择'],...same(sourceList)],d.source||source)+'</select></label><label>类型<select id="dkind">'+opts(Object.entries(names),d.kind||'expense')+'</select></label></div>'+
+  '<div class="compact"><label>平台<select id="dsrc">'+opts([['','请选择'],...same(sourceList)],d.source||source)+'</select></label><label>类型<select id="dkind">'+opts(Object.entries(names),d.type||d.kind||'expense')+'</select></label></div>'+
   '<label>金额（元）<input id="dcents" inputmode="decimal" maxlength="13" placeholder="0.00" value="'+(d.cents?(d.cents/100).toFixed(2):'')+'"></label><label>商户或用途<input id="dname" maxlength="100" value="'+e(d.merchant)+'"></label>'+
   '<label>时间<input type="datetime-local" step="1" id="dtime" value="'+e(date.replace(' ','T'))+'"></label>'+
-  fundingField('dfund',d.funding)+'<label>分类<select id="dcat">'+opts([['','自动判断'],...same(categories)],'')+'</select></label><div id="dwarning"></div>'+
+  routingFields('dfund',d)+'<label>分类<select id="dcat">'+opts([['','自动判断'],...same(categories)],'')+'</select></label><div id="dwarning"></div>'+
   '<div class="actions">'+(pendingID?btn('ignore','忽略这笔','secondary',pendingID):'')+btn('submit','保存这笔','primary')+'</div>')
+  watchType('dkind','dfund')
 }
 async function saveDraft(force){
   const s=by('dsrc').value,v=by('dcents').value.trim(),m=by('dname').value.trim(),k=by('dkind').value
   let d=by('dtime').value.replace('T',' ')
   if(d.length===16)d+=':00'
   const bad=t=>by('dwarning').innerHTML='<p class="banner warn">'+t+'</p>'
-  if(!sourceList.includes(s)||!m||!/^\d{1,10}(\.\d{1,2})?$/.test(v)||!Number(v)||d.length!==19)return bad('请选择平台，填写有效的时间、金额和商户。')
-  const r={id:'single:'+uid(),merchant:m,funding:by('dfund').value,cents:Math.round(Number(v)*100),category:by('dcat').value||(k==='income'?'收入':k==='expense'?BookSchema.category(book,m):classify(m)),source:s,date:d,kind:k,note:rawDraft.cents?'单笔详情':'手动添加'}
+  if(!sourceList.includes(s)||!m&&!Finance.isMove({type:k})||!/^\d{1,10}(\.\d{1,2})?$/.test(v)||!Number(v)||d.length!==19)return bad('请选择平台，填写有效的时间、金额和商户。')
+  let route
+  try{route=readRoute('dfund',k)}catch(err){return bad(e(err.message))}
+  if(rawDraft.pendingID&&Finance.missing(route))return bad(e(Finance.missing(route)))
+  const r={id:'single:'+uid(),merchant:m||names[k],cents:Math.round(Number(v)*100),category:by('dcat').value||(k==='income'?'收入':k==='expense'?BookSchema.category(book,m):classify(m)),source:s,date:d,...route,note:rawDraft.cents?'单笔详情':'手动添加'}
   if(rawDraft.order&&k!=='refund'&&(!rawDraft.source||s===rawDraft.source))r.id=(s==='微信'?'wx':s==='银行'?'bank':'ali')+':t:'+encodeURIComponent(rawDraft.order)
+  if(s===rawDraft.source){for(const key of ['product','orderHash','refundOf','originalHash','refundHash','ocrConfidence'])if(rawDraft[key])r[key]=rawDraft[key]}
+  delete r.feeCents
+  r.timePrecision=d===rawDraft.date&&rawDraft.timePrecision||'second'
+  r.dataSource=rawDraft.pendingID?'快捷指令':'手动'
   if(book.rows.some(t=>t.id===r.id))return bad('相同订单号已在账本中，无需再记。')
-  const existing=Capture.index(book.rows).find(r)
+  const hit=Matching.index(book.rows).match(r),existing=hit.hit
+  if(hit.state==='conflict'||hit.state==='duplicate'&&r.orderHash)return bad(e(hit.reason))
   if(!force&&existing){
     bad('可能已记过。账本中有 '+e(existing.merchant)+' '+e(existing.date)+' '+cash(existing.cents)+'，请核对。')
     by('dwarning').innerHTML+=btn('force','仍要保存为另一笔','link');return
   }
-  const next={...book,rows:[...book.rows,r]}
+  const next={...book,rows:applyFee([...book.rows,r],r,route.feeCents)}
   if(rawDraft.pendingID)next.seen=[...(book.seen||[]),rawDraft.pendingID]
   const old=pending
   pending=pending.filter(t=>t.uid!==rawDraft.pendingID)
@@ -5505,9 +6725,19 @@ async function prepare(files){
   const requests=[]
   for(const file of files){
     const {rows:cells,sourceHint}=await BillFiles.read(file)
-    requests.push(Ledger.parse(cells,sourceHint))
+    requests.push(Ledger.parse(cells,sourceHint,true))
   }
   if(!panel.open)return
+  if(book.smartCapture!==false){
+    // 主动选择表格与相册走同一条入账路径。无单号的行保留文件序号。
+    const rows=requests.flatMap((p,pic)=>p.records.map(raw=>{
+      const item=Finance.scrub(raw)
+      return {...item,pic,fileId:item.id,dataSource:'对账文件',needsDate:false}
+    }))
+    const count=requests.reduce((n,p)=>n+p.invalid+p.skipped,0)
+    albumSession={files:[],fileCount:requests.length,fromFile:true,rows,bad:[],balances:[],skipped:count}
+    return routePhotos(albumSession)
+  }
   const plan=Reconcile.plan(book,requests)
   const {rows,fuzzy,pairs,summaries,invalid,skipped,duplicates,funds,conflicts}=plan
   staged=plan
@@ -5520,7 +6750,7 @@ async function prepare(files){
     (skipped||invalid?'<p class="banner warn">'+(skipped?'已跳过未完成或零元交易。':'')+(invalid?'无法识别的行请与原文件核对。':'')+'</p>':'')+
     (fuzzy.length?'<p class="banner warn">以下 '+fuzzy.length+' 笔与已有记录金额相同且时间接近，默认不导入。确认属于另一笔再勾选。上方金额会随选择更新。</p>'+fuzzy.map((r,i)=>{const t=pairs[i];return '<label class="previewcheck"><input class="fuzzy" type="checkbox" value="'+i+'"><span>'+e(r.date)+' '+e(r.merchant)+' '+money(r.cents)+'<br><small>账本已有　'+e(t.merchant)+' · '+e(t.date)+'</small></span></label>'}).join(''):'')+
     (rows.length?'<p class="banner">'+e(rows.map(r=>r.date.slice(0,10)).sort()[0])+' 至 '+e(rows.map(r=>r.date.slice(0,10)).sort().pop())+' · 退款抵减支出，不计收支的记录保留在明细中。</p>':'')+
-    '<div class="actions">'+btn('close','取消','secondary')+(rows.length||fuzzy.length||funds.size?btn('commit',!rows.length&&!fuzzy.length?'补全付款方式':'确认导入','primary'):btn('close','没有新账单','primary'))+'</div>')
+    '<div class="actions">'+btn('close','取消','secondary')+(rows.length||fuzzy.length||plan.enhancements.size?btn('commit',!rows.length&&!fuzzy.length?'补全交易信息':'确认导入','primary'):btn('close','没有新账单','primary'))+'</div>')
   for(const check of panel.querySelectorAll('.fuzzy'))check.onchange=()=>{
     const selected=chosenImport(),ts=totals(selected)
     by('importcount').innerHTML=line('新增',selected.length+' 笔')
@@ -5532,7 +6762,7 @@ function chosenImport(){
 }
 async function commit(){
   const incoming=chosenImport()
-  if(!incoming.length&&!staged.funds.size){
+  if(!incoming.length&&!staged.enhancements.size){
     panel.close();return
   }
   const next=Reconcile.apply(book,staged,incoming,uid(),today())
@@ -5545,7 +6775,7 @@ function options(){
   const smart=demo?'':'<label class="switchline"><span><b>智能入账</b><small>明确的收支自动记，余额单独更新</small></span><input type="checkbox" role="switch" id="smartCapture" '+(book.smartCapture===false?'':'checked')+'></label>'
   sheet('设置',smart+menu('quick','Phone','操作按钮记账')+
     (demo?menu('exit','LogOut','退出演示'):menu('backup','Download','导出备份')+menu('recover','FileUp','恢复备份')+menu('csv','Table2','导出 CSV')+menu('demo','List','演示账本'))+
-    '<small class="version">合账 0.9.0</small>')
+    '<small class="version">合账 1.0.0</small>')
   if(!demo)by('smartCapture').onchange=ev=>{
     const on=ev.target.checked
     save({...book,smartCapture:on},on?'已开启智能入账':'新账将先核对，重复记录仍会跳过').catch(error)
@@ -5553,7 +6783,7 @@ function options(){
 }
 function exportCSV(){
   const quote=v=>{let s=String(v);if(/^\s*[=+@-]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"'}
-  const lines=[['日期','来源','商户','分类','类型','金额（元）','备注','付款方式或到账账户'],...book.rows.slice().sort(byDate).map(r=>[r.date,r.source,r.merchant,r.category,names[r.kind],(r.cents/100).toFixed(2),r.note,r.funding||''])]
+  const lines=[['日期','来源','商户','分类','类型','金额（元）','备注','资金账户','转入账户','商品','时间精度','状态'],...book.rows.slice().sort(byDate).map(r=>[r.date,r.source,r.merchant,r.category,names[r.type||r.kind],(r.cents/100).toFixed(2),r.note,r.funding?Accounts.label(r.funding,book):'',r.toAccount?Accounts.label(r.toAccount,book):'',r.product||'',r.timePrecision||'',r.status||''])]
   return download('合账明细-'+today()+'.csv','\ufeff'+lines.map(row=>row.map(quote).join(',')).join('\r\n'))
 }
 let restoring
@@ -5574,7 +6804,7 @@ async function checkBook(announce=false){
     const data=await BookStore.post('refresh')
     if(!data){if(announce)toast('已是最新账本');return}
     if(panel.open||saving||demo||document.hidden){deferredRefresh=true;return}
-    const state=JSON.parse(data),next=state.saved?validate(state.saved):fresh()
+    const state=JSON.parse(data),next=state.saved?Finance.migrate(state.saved):fresh()
     allDrafts=state.drafts
     const nextPending=Intake.outstanding(next,allDrafts)
     // 自动刷新只更新数据，保留用户正在查看的月份和筛选条件。
@@ -5598,13 +6828,15 @@ async function act(a,v){
       return
     }
     case 'accounts':return openAccounts()
+    case 'configureAccount':return configureAccount(v)
+    case 'saveAccount':return saveAccount(v)
     case 'balanceHint':return chooseBalanceHint()
     case 'assignBalance':return assignBalanceHint(v)
     case 'balancePicker':return chooseBalancePhoto(v||by('balanceName')?.value||'')
     case 'editBalance':return editBalance(v)
     case 'stampNow':by('balanceDate').value=Accounts.stamp(new Date()).replace(' ','T');return
     case 'setBalance':return setBalance(v)
-    case 'forgetBalance':return sheet('移除'+Accounts.label(v)+'余额？','<p class="bodycopy">保留所有收支和退款记录。</p><div class="actions">'+btn('accounts','取消','secondary')+btn('removeBalance','移除','secondary danger',v)+'</div>')
+    case 'forgetBalance':return sheet('移除'+Accounts.label(v,book)+'余额？','<p class="bodycopy">将移除此账户的全部余额快照，保留收支和退款记录。</p><div class="actions">'+btn('accounts','取消','secondary')+btn('removeBalance','移除','secondary danger',v)+'</div>')
     case 'removeBalance':case 'restoreBalance':return revertBalance(v,a==='restoreBalance')
     case 'confirmBalances':case 'skipBalances':return commitBalances(a==='skipBalances')
     case 'close':return panel.close()
@@ -5653,8 +6885,19 @@ async function act(a,v){
     case 'ignore':{const next={...book,seen:[...(book.seen||[]),v]};if(!demo)await write(next);book=next;pending=pending.filter(d=>d.uid!==v);return go('list')}
     case 'update':case 'updateAgain':{
       const old=book.rows[+v]
-      const category=by('editcat').value,kind=by('editkind').value,remember=by('remember')
-      const changed={...old,category,kind,funding:by('editfund').value}
+      const category=by('editcat').value,remember=by('remember')
+      let route
+      try{route=readRoute('editfund',by('editkind').value)}catch(err){by('editerr').textContent=err.message;return}
+      const {feeCents,kind}=route
+      const changed={...old,category,...route}
+      delete changed.feeCents
+      if(kind!=='refund')delete changed.refundOf
+      if(old.funding!==changed.funding){delete changed.tailHash;changed.fundingEvidence='手动指定'}
+      if(by('editTime')){
+        const date=by('editTime').value.replace('T',' ').replace(/^(.+ \d\d:\d\d)$/,'$1:00')
+        if(!BookSchema.validDate(date)){by('editerr').textContent='请检查交易时间';return}
+        if(date!==old.date){changed.date=date;changed.timePrecision='second'}
+      }
       if(by('revisedname')){
         const m=by('revisedname').value.trim(),x=by('revisedcents').value.trim()
         if(!m||!/^\d{1,10}(\.\d{1,2})?$/.test(x)||!Number(x)){
@@ -5666,14 +6909,14 @@ async function act(a,v){
         }
       }
       const next=remember&&(remember.checked||changed.merchant===old.merchant)?BookSchema.customize(book,changed.merchant,remember.checked?category:''):book
-      const affectsBalance=old.cents!==changed.cents||old.kind!==changed.kind||Accounts.cashKey(old.funding)!==Accounts.cashKey(changed.funding)
+      const affectsBalance=old.date!==changed.date||old.fromAccount!==changed.fromAccount||old.toAccount!==changed.toAccount||old.cents!==changed.cents||old.kind!==changed.kind||Accounts.cashKey(old.funding)!==Accounts.cashKey(changed.funding)
       const adjusted=affectsBalance?Accounts.detach(next,new Set([old.id])):next
-      return save({...adjusted,rows:book.rows.map((r,i)=>i===+v?changed:r)},remember?.checked?'已更新，以后将沿用这个分类':'已更新')
+      return save({...adjusted,rows:applyFee(book.rows.map((r,i)=>i===+v?changed:r),changed,feeCents)},remember?.checked?'已更新，以后将沿用这个分类':'已更新')
     }
     case 'delete':return sheet('删除这笔记录？','<p class="bodycopy">删除后，再次导入原文件时这笔会重新出现。</p><div class="actions">'+btn('close','取消','secondary')+btn('deleteOK','确定删除','secondary danger',v)+'</div>')
-    case 'deleteOK':return save({...Accounts.detach(book,new Set([book.rows[+v].id])),rows:book.rows.filter((r,i)=>i!==+v)},'已删除')
+    case 'deleteOK':return save(Finance.remove(book,[book.rows[+v].id]),'已删除')
     case 'undo':return sheet('撤销本批导入？','<p class="bodycopy">将撤销本批仍在账本中的 '+book.rows.filter(r=>r.batch===v).length+' 笔，包括后来修改过的记录。其他批次不受影响。</p><div class="actions">'+btn('close','取消','secondary')+btn('undoOK','确认撤销','secondary danger',v)+'</div>')
-    case 'undoOK':return save({...Accounts.detach(book,new Set(book.rows.filter(r=>r.batch===v).map(r=>r.id))),rows:book.rows.filter(r=>r.batch!==v),history:book.history.filter(h=>h.id!==v)},'已撤销本批导入')
+    case 'undoOK':return save(Finance.remove(book,book.rows.filter(r=>r.batch===v).map(r=>r.id),v),'已撤销本批导入')
     case 'backup':panel.close();return download('合账备份-'+today()+'.json',JSON.stringify(book))
     case 'csv':panel.close();return exportCSV()
     case 'recover':return by('restore').click()
@@ -5686,10 +6929,10 @@ by('restore').onchange=ev=>{const f=ev.target.files[0];ev.target.value='';restor
 panel.addEventListener('keydown',ev=>{if(ev.key==='Enter'&&ev.target.id==='needle')act('apply').catch(error)})
 window.startBook=(saved,inbox=[])=>{
   try{
-    book=saved?validate(saved):fresh()
+    book=Finance.migrate(saved||fresh())
     allDrafts=inbox
     pending=Intake.outstanding(book,inbox)
-    month=months(book.rows)[0]||nowMonth()
+    month=book.balances?.length?nowMonth():months(book.rows)[0]||nowMonth()
     render()
     return true
   } catch(err){main.innerHTML='<h1>合账</h1><p class="banner warn">未能打开账本，已停止写入。'+e(err.message)+'</p>';return false}

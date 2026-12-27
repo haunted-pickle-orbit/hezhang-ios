@@ -271,7 +271,15 @@
     let ali = /^支付宝\s*(?:全部)?(?:账单|交易|收支明细|我的账单|$)/m.test(body)
     if (!wx && !ali) { wx = /微信|财付通/.test(body); ali = /支付宝/.test(body) }
     if (!wx && !ali) { wx = /零钱通/.test(body); ali = /花呗|余额宝/.test(body) }
-    const source = wx === ali ? '' : wx ? '微信' : '支付宝'
+    // 仅限银行流水表头。摘要里出现“微信支付”“支付宝”不改变流水所属渠道。
+    const header=body.split('\n').slice(0,4).map(s=>s.replace(/\s/g,''))
+    const bankHeader=header.slice(0,2).find(x=>/^(?:中国)?(?:农业银行|工商银行|农行|工行)(?:手机银行|掌上银行)?(?:交易明细|收支明细|交易记录|借记卡|储蓄卡)?$/.test(x))
+    const issuers=new Set(header.flatMap(s=>/工商银行|工行/.test(s)?['工商银行']:/农业银行|农行/.test(s)?['农业银行']:[]))
+    const statement=bankHeader&&issuers.size===1&&header.some(x=>/(?:交易明细|收支明细|交易记录)$/.test(x))&&
+      !/收单机构|商户开户行|支付方式|付款方式|信用卡|贷记卡|可用额度|全部账户|所有账户|多卡|^微信(?:支付)?\n|^支付宝\n/m.test(body)
+    const deposit=statement&&header.some(s=>/^(?:(?:中国)?(?:农业银行|工商银行|农行|工行))?(?:借记卡|储蓄卡)(?:\D*\d{4}\)?)?$/.test(s))
+      ?(/农业银行|农行/.test(bankHeader)?'农业银行':'工商银行'):''
+    const source = statement ? '银行' : wx === ali ? '' : wx ? '微信' : '支付宝'
     const words = layout(body, now)
     const lines = []
     let cashLines = 0, afterSummary = false
@@ -322,6 +330,9 @@
     if (cashLines < 2 && !(cashLines === 1 && (title.test(body)||title.test(body.replace(/\s/g,''))) &&
        (source || lines.some(row => row?.length === 3)))) throw new Error(invalid)
     const rows = candidates(lines, source)
+    if(deposit)for(const r of rows){
+      if(!r.funding&&!r.unsigned&&header.slice(0,3).some(s=>/借记卡|储蓄卡/.test(s)))r.funding=deposit
+    }
     if (!rows.length) throw new Error(invalid)
     return { source, rows, skipped: cashLines - rows.length }
   }

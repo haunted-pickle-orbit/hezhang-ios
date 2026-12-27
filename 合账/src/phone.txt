@@ -16,9 +16,14 @@ async function launch(){
   const readBook=()=>fm.fileExists(filename)?fm.readString(filename):''
   if(!fm.fileExists(filename) && fm.fileExists(previous))fm.copy(previous,filename)
   let initial=readBook()
-  let saved=initial?BookSchema.validate(JSON.parse(initial)):null
+  let saved=initial?Finance.migrate(JSON.parse(initial)):null
   function persist(data){
-    const a=BookSchema.validate(JSON.parse(data))
+    const a=Finance.migrate(JSON.parse(data))
+    data=JSON.stringify(a)
+    if(initial&&!JSON.parse(initial).modelVersion&&!fm.fileExists(path('before-v2.json'))){
+      fm.copy(filename,path('before-v2.json'))
+      if(fm.readString(path('before-v2.json'))!==initial)throw Error('原账本备份未完成，未更新。')
+    }
     const tmp=path('save-'+Date.now()+'-'+Math.random().toString(36).slice(2)+'.json')
     try{
       fm.writeString(tmp,data)
@@ -58,7 +63,7 @@ async function launch(){
       const amount=c=>'¥'+(c/100).toFixed(2)
       const where='打开合账 →「待核对」'
       let queued=0,heldBefore=0
-      const d=result.draft
+      const d=result.draft&&Finance.secureDraft(result.draft)
       if(d){
         reloadDrafts()
         const pending=Intake.outstanding(book,drafts)
@@ -68,7 +73,7 @@ async function launch(){
         const keep=(d.rows||[d]).filter(r=>{
           if(queuedIndex.match(r).state==='duplicate')return false
           if(!(d.cards||d.aliCards||d.incomeCards||d.bankCards||d.wxDetail))return true
-          return !peers.some(t=>['source','kind','merchant','date','cents','order','funding'].every(k=>(t[k]||'')===(r[k]||'')))
+          return !peers.some(t=>['source','kind','merchant','date','cents','orderHash','funding'].every(k=>(t[k]||'')===(r[k]||'')))
         })
         queued=keep.length;heldBefore=(d.rows||[d]).length-queued
         if(queued){
@@ -82,26 +87,29 @@ async function launch(){
         if(result.book!==book)persist(JSON.stringify(result.book))
         msg=result.suggested?'可能是'+Accounts.label(result.suggested)+' '+amount(result.cents)+'，请在合账确认余额。':
           '余额 '+amount(result.cents)+'，还缺账户名。打开合账点「选择余额账户」即可。'
-        if(result.updates.length)msg+='\n已更新 '+result.updates.map(r=>Accounts.label(r.funding)+' '+amount(r.cents)).join('、')
+        if(result.updates.length)msg+='\n已更新 '+result.updates.map(r=>Accounts.label(r.funding,book)+' '+amount(r.cents)).join('、')
       }
       else if(result.status==='balances'){
-        if(result.updates.length&&!result.preview)persist(JSON.stringify(result.book))
-        const list=result.report.list.map(r=>Accounts.label(r.funding)+' '+amount(r.value))
-        const title=result.preview?'余额预览，未保存':result.updates.length?'已同步余额，不计收入':result.duplicate?'余额已同步':'余额未更新'
+        if((result.updates.length||result.archived)&&!result.preview)persist(JSON.stringify(result.book))
+        const list=result.report.list.map(r=>Accounts.label(r.funding,book)+' '+amount(r.value))
+        const title=result.preview?'余额预览，未保存':result.updates.length?'已同步余额，不计收入':result.archived?'已补录历史快照，当前余额未变':result.duplicate?'余额已同步':'余额未更新'
         msg=[title,...list,list.length?'已录账户合计约 '+amount(result.report.sum):'',result.skipped?'不确定或较早的余额未更新，请用相册核对。':''].filter(Boolean).join('\n')
       }
-      else if(result.status==='duplicate')msg='已跳过重复账单，没有再次入账。'
+      else if(result.status==='duplicate'){
+        if(result.book&&result.book!==book)persist(JSON.stringify(result.book))
+        msg='已跳过重复账单，没有再次入账。'
+      }
       else if(result.status==='saved'){
         persist(JSON.stringify(result.book))
         msg=result.row.source+'支出 '+amount(result.row.cents)+' 已记入合账。'+(result.row.funding?' 扣自'+Accounts.label(result.row.funding):' 扣款账户未标明。')
       }else if(result.status==='batch'&&(result.added||result.duplicate||!queued)){
         if(result.book!==book)persist(JSON.stringify(result.book))
         const synced=(result.book.balances||[]).filter(x=>x.anchorId&&!(book.balances||[]).includes(x))
-        const accounts=(result.groups||[]).map(g=>[Accounts.label(g.funding),g.income?'收入 '+amount(g.income):'',g.expense?'支出 '+amount(g.expense):''].filter(Boolean).join(' '))
+        const accounts=(result.groups||[]).map(g=>[Accounts.label(g.funding,book),g.income?'收入 '+amount(g.income):'',g.expense?'支出 '+amount(g.expense):''].filter(Boolean).join(' '))
         const income=(result.groups||[]).reduce((n,g)=>n+g.income,0)
         msg=['已识别 '+result.n+' 笔',result.added?'已入账 '+result.added+' 笔':'',...accounts,
           ...synced.map(x=>Accounts.label(x.funding)+'余额已更新至 '+amount(x.cents)),
-          income?'收入合计 '+amount(income):'',result.sum>income?'支出合计 '+amount(result.sum-income):'',
+          income?'收入合计 '+amount(income):'',result.expense?'支出合计 '+amount(result.expense):'',
           result.duplicate?'跳过重复 '+result.duplicate+' 笔':'',queued?'待核对 '+queued+' 笔':'',
           heldBefore?'已有 '+heldBefore+' 笔待核对，没有重复添加':'',result.skipped?'未能识别 '+result.skipped+' 处':''].filter(Boolean).join(' · ')
       }else if(!queued)msg='相同信息已在「待核对」，没有重复添加。'
@@ -316,7 +324,7 @@ async function launch(){
       }else if(cmd.op==='refresh'){
         const data=readBook(),old=js(drafts)
         if(initial&&!data)throw Error('暂时无法读取本机账本，请稍后重试。')
-        const next=data!==initial&&data?BookSchema.validate(JSON.parse(data)):saved
+        const next=data!==initial&&data?Finance.migrate(JSON.parse(data)):saved
         reloadDrafts()
         if(data!==initial||old!==js(drafts))revision++
         initial=data
