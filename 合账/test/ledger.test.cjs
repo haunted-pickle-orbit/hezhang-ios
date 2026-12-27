@@ -119,3 +119,58 @@ test('分类函数总是返回已注册类别', () => {
     assert.ok(categories.includes(classify(label)))
   }
 })
+
+test('微信和支付宝跨平台的扣款、到账账户分别按收支方向选取，忽略商户银行', () => {
+  const columns = ['扣款账户', '收款账户', '到账方式', '转入账户', '收款银行卡', '收单机构']
+  for (const [platform, head, original, direction, account] of [
+    ['微信', wx, tea, 4, 6], ['支付宝', ali, metro, 5, 7]
+  ]) {
+    const row = change(original, { [account]: '/' })
+    row.length = head.length
+    const incoming = change(row, { [direction]: '收入' })
+    const result = parse([[...head, ...columns],
+      [...row, '农行储蓄卡（0000）', '工行借记卡(9999)', '', '', '工行', '建设银行'],
+      [...row, '', '工行', '', '', '农业银行储蓄卡(9999)', '建设银行'],
+      [...incoming, '农行', '中国工商银行借记卡(9999)', '', '', '', '建设银行'],
+      [...incoming, '农行', '', '微信支付-零钱', '', '', '建设银行'],
+      [...incoming, '农行', '', '', '支付宝账户余额', '', '建设银行'],
+      [...incoming, '农行', '', '', '', '', '建设银行']
+    ])
+    assert.equal(result.source, platform)
+    assert.deepEqual(result.records.map(t => t.funding), [
+      '农业银行储蓄卡', undefined, '工商银行储蓄卡', '零钱', '余额', undefined
+    ])
+    assert.doesNotMatch(JSON.stringify(result), /9999|建设银行/)
+  }
+})
+
+test('对账表的收付款共用列、退款目的账户、冲突信息与卡片标识', () => {
+  const income = change(metro, { 5: '收入', 7: '支付宝（余额）' })
+  income.length = ali.length
+  const { records } = parse([[...ali, '退款去向', '收款账户', '到账方式'],
+    income, [...income, '', '工行信用卡(4321)', '农行'],
+    [...change(income, { 1: '退款', 8: '退款成功' }), '农行借记卡(4321)', '工行', ''],
+    change(metro, { 2: '示例银行（4321）', 4: '借记卡(尾号4321)消费', 7: '农行(4321)', 9: '', 11: '备注 尾号4321' })
+  ])
+  assert.deepEqual(records.map(t => [t.kind, t.funding]), [
+    ['income', '余额'], ['income', undefined], ['refund', '农业银行储蓄卡'], ['expense', '农业银行']
+  ])
+  assert.doesNotMatch(decodeURIComponent(JSON.stringify(records)), /4321|尾号/)
+})
+
+test('单笔文字只读本方明确字段，到账银行可与卡类互补', () => {
+  const text = '扣款账户 微信零钱\n收款银行 工行\n到账方式 借记卡(0000)\n退款去向 支付宝余额'
+  assert.equal(Ledger.fundingFromText(text), '零钱')
+  assert.equal(Ledger.fundingFromText(text, 'income'), '工商银行储蓄卡')
+  assert.equal(Ledger.fundingFromText(text, 'refund'), '余额')
+  assert.equal(Ledger.fundingFromText('收款银行卡 工行\n收单机构 农行'), '')
+  assert.equal(Ledger.fundingFromText('付款方式 工行\n扣款账户 农行', 'income'), '')
+  assert.equal(Ledger.fundingFromText('转入帐户\n农行\n信用卡（0000）', 'income'), '农业银行信用卡')
+})
+
+test('个人资金划转即使显示正数也不计入收入，退款仍按退款处理', () => {
+  const rows = ['本人账户间转账', '微信零钱充值', '转入支付宝余额', '余额宝-自动转入', '零钱通转出', '转到本人银行卡']
+    .map(item => change(metro, { 4: item, 5: '收入' }))
+  const { records } = parse([ali, ...rows, change(rows[0], { 8: '已退款' })])
+  assert.deepEqual(records.map(r => r.kind), [...rows.map(() => 'neutral'), 'refund'])
+})

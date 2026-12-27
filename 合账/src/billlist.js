@@ -3,13 +3,17 @@
   'use strict'
 
   const invalid = '请保留账单列表标题、每笔的商户、日期和金额。缺少标题时请保留至少两笔交易。'
-  const detail = /账单详情|交易详情|支付详情|付款详情|付款成功页|交易单号|交易订单号|支付宝交易号|商户单号|商家订单号|订单编号|支付凭证|商户全称|收单机构|交易对方|当前状态|(?:交易|付款|支付)时间[:\d]|收款方[:]|实付金额/
+  const detail = /账单详情|交易详情|支付详情|付款详情|付款成功页|交易单号|交易订单号|支付宝交易号|商户单号|商家订单号|订单编号|支付凭证|商户全称|交易对方|当前状态|(?:交易|付款|支付)时间[:\d]|收款方[:]|实付金额/
   const sensitive = /验证码|动态口令|短信校验码|密码|安全码|银行卡号|身份证|手机号|联系电话|(?:^|\W)(?:OTP|CVV|CVC)(?:\W|$)|\d{15,}/i
   const failed = /失败|交易关闭|已关闭|已取消|已撤销|支付中|退款中|退款处理中|未付款|未支付|待收款|待付款|待支付|等待付款|交易异常|退款关闭|已撤回|未完成|已作废/
   const title = /全部交易|全部账单|账单列表|我的账单|收支明细|交易明细|交易记录|(?:微信(?:支付)?|支付宝)账单|本月(?:收入|支出)|收支统计|20\d\d年\d{1,2}月(?!\d)|(?:^|\n)20\d\d[-/.]\d\d(?:$|\n)/
   const spaced = /微[ \t]*信[ \t]*支[ \t]*付|支[ \t]*付[ \t]*宝|全[ \t]*部[ \t]*(?:账[ \t]*单|交[ \t]*易)|账[ \t]*单[ \t]*列[ \t]*表|(?:支[ \t]*付|付[ \t]*款)[ \t]*方[ \t]*式/g
   const filter = /^(?:交易分类|分类|全部|账户|时间|收支|类型|账单类型|付款方式|支付方式|交易类型|筛选|统计|搜索|支出|收入|[\s|·>›»∨▽⌄▼▾…])+$/
   const category = /^(?:餐饮美食|美食餐饮|日用百货|交通出行|购物消费|休闲娱乐|文化教育|生活服务|医疗健康|服饰装扮|其他消费|商户消费|扫码付款|二维码收付款|转账红包|网络购物|充值缴费|日常消费)$/
+  const otherSide = /^(?:收单机构|支付服务机构|清算机构|(?:商家|商户|对方)(?:收款)?(?:账户|银行卡?|方式)|(?:收款|付款)[方人](?:账户|银行卡?)):?/
+  const account = new RegExp('^(' + Ledger.fundingLabels.join('|') + '):?')
+  const separator = new RegExp('\\s*[|·•]\\s*|\\s+(?=' +
+    Ledger.fundingLabels.join('|') + '|' + otherSide.source.slice(1) + ')')
   const discount = /^(?:已优惠|已省|已减|优惠|原价|优惠券|红包抵扣|抵扣|立减|折扣|商家优惠|订单金额|商品金额|手续费|服务费|应付金额)(?:金额)?(?:$|[:\s¥+\d-])/
   const summary = /(?:支出.*收入|收入.*支出|本月支出|本月收入|总支出|总收入|共\s*\d+\s*笔|收支统计|累计|合计|总计|本月结余|剩余预算|账户余额|可用余额|零钱余额|银行卡余额|余额[:\s¥\d]|已优惠|优惠金额|已节省)|^(?:收入|支出|余额|结余|优惠|小计|总额|手续费)(?:$|[\s:¥+\d-])/
   const heading = /^(?:(?:微信支付|微信|支付宝)?(?:账单|支付账单|交易记录|交易明细|账单列表|全部交易|全部账单|我的账单)?|微信支付|支付宝|微信|收支明细|全部|收入|支出|筛选|分类|搜索|统计|本月|上月|本周|(?:20\d{2}年)?\d{1,2}月|(?:账单|交易)筛选|没有更多了|加载中|查看更多|已全部加载)(?:[ >›»∨…]*)$/
@@ -19,10 +23,12 @@
   const two = n => String(n).padStart(2, '0')
   function isDetail(text) {
     if (typeof text !== 'string') return false
-    const s = text.normalize('NFKC').replace(/[ \t\r]/g, '').replace(/帐单/g, '账单')
+    const normalized = text.normalize('NFKC').replace(/帐单/g, '账单')
+    const s = normalized.replace(/[ \t\r]/g, '')
     if (detail.test(s.replace(/\n/g,''))) return true
-    // 「支付方式」也可能只是列表上方的筛选按钮。
-    return /付款方式|支付方式|扣款方式/.test(s) &&
+    if ((normalized.match(datePattern) || []).length >= 2 && (normalized.match(amountPattern) || []).length >= 2) return false
+    // 「支付方式」也可能只是列表上方的筛选按钮。「收单机构」不代表本人的扣款银行。
+    return /付款方式|支付方式|扣款方式|收单机构/.test(s) &&
       (!title.test(s) && !title.test(s.replace(/\n/g,'')) || ((s.match(/交易成功|付款成功|支付成功/g) || []).length === 1 &&
         !/本月收入|本月支出|收支统计/.test(s) && (s.match(datePattern) || []).length < 2))
   }
@@ -64,6 +70,55 @@
     return cents > 0 && Number.isSafeInteger(cents) ? { cents, sign: parts[1] } : null
   }
 
+  function isSummary(line) {
+    if (!summary.test(line)) return false
+    // 「余额 ¥20」为汇总。「支付宝余额 | 12月3日」中的余额是账户。
+    return summary.test(line.replace(datePattern, '').replace(/(?:支付宝)?(?:账户)?余额(?=\s*(?:$|[|·•]))/g, ''))
+  }
+
+  function metadata(raw) {
+    const entries = [], names = []
+    let transfer = false
+    const parts = raw.split(separator)
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i]
+      const token = part.replace(/\s/g, '')
+      if (!token) continue
+      const label = token.match(account) || token.match(otherSide)
+      if (label) {
+        const value = token.slice(label[0].length)
+        // 「收款银行 | 工行」中，分隔符后的银行仍属于收款方。
+        const next = !value && Ledger.fundingOf(parts[i+1])
+        if (next) i++
+        if (label[1]) entries.push([label[1], next || Ledger.fundingOf(value)])
+        continue
+      }
+      const value = part.replace(/^(?:交易分类|账单分类|分类)[:\s]+/, '')
+      const words = value.split(/\s+/)
+      const rest = words.filter(word => {
+        if (!category.test(word)) return true
+        if (word === '转账红包') transfer = true
+        return false
+      }).join(' ')
+      if (!rest || /^(?:交易分类|账单分类)[:\s]/.test(part)) continue
+      let method = Ledger.fundingOf(rest)
+      // 商户和工具只有空格相隔时，后缀必须能独立识别为具名银行或钱包。
+      const chunks = rest.split(' ')
+      if (chunks.length > 1 && (!method || ['储蓄卡', '信用卡', '银行卡'].includes(method))) {
+        for (let i = Math.max(1, chunks.length - 5); i < chunks.length; i++) {
+          const suffix = Ledger.fundingOf(chunks.slice(i).join(''))
+          if (!suffix || (Ledger.cardType(suffix) && !Ledger.bankOf(suffix))) continue
+          names.push(chunks.slice(0, i).join(' '))
+          method = suffix
+          break
+        }
+      }
+      if (method) entries.push(['', method])
+      else names.push(rest)
+    }
+    return { name: names.join(' '), entries, transfer }
+  }
+
   // Keep the horizontal order of fields. Do not split an OCR line between two bills.
   function splitLine(line, now, context) {
     const fields = []
@@ -73,37 +128,26 @@
       const date = dateOf(raw, now, context)
       if (!date) bad = true
       fields.push({ type: 'd', pos, value: date })
-      return ' '.repeat(raw.length)
+      return '|' + ' '.repeat(raw.length - 1)
     })
     rest = rest.replace(amountPattern, (raw, pos) => {
       const amount = amountOf(raw)
       if (!amount) bad = true
       fields.push({ type: 'a', pos, value: amount })
-      return ' '.repeat(raw.length)
+      return '|' + ' '.repeat(raw.length - 1)
     })
     const cash = fields.some(f => f.type === 'a')
     const dated = fields.some(f => f.type === 'd')
-    let name = rest.replace(/交易成功|支付成功|已完成|已支付|付款成功|已到账|交易完成|已收款/g, ' ')
-      .replace(/^[\s|·>:›•-]+|[\s|·>:›•-]+$/g, '').replace(/\s+/g, ' ')
-    // 日期旁常有分类或渠道。只取同一行标明的付款工具，不跨行向相邻交易借用。
-    let funding = ''
-    if (dated || cash) {
-      const parts = name.split(/\s*[|·•]\s*|\s+(?=(?:付款方式|支付方式|扣款方式))/)
-      name = parts.filter(part => {
-        if (dated && !cash && category.test(part)) return false
-        const method = globalThis.Ledger?.fundingOf(part.replace(/^(?:支付方式|付款方式|扣款方式)\s*:?\s*/, ''))
-        if (method && (dated || parts.length > 1)) { funding = method; return false }
-        return !/^(?:支付方式|付款方式|扣款方式|交易分类|账单分类)(?:\s|:|$)/.test(part)
-      }).join(' ')
-      if (funding) fields[0].funding = funding
-    }
+    const raw = rest.replace(/交易成功|支付成功|已完成|已支付|付款成功|已到账|交易完成|已收款/g, ' ')
+      .replace(/^[\s|·>:›•-]+|[\s|·>:›•-]+$/g, '')
+    const { name, entries, transfer } = metadata(raw)
     if (name && !heading.test(name) && /[a-zA-Z\u3400-\u9fff]/.test(name)) {
-      if (name.length > 72 || /\d{7,}|https?:|@|[<>]|^订单|^交易类型|^银行卡|^备注|储蓄卡|借记卡|信用卡\s*\(|尾号|[¥$€£]|商品金额|已优惠/i.test(name)) bad = true
-      fields.push({ type: 'm', pos: rest.search(/\S/), value: name })
+      if (name.length > 72 || /\d{7,}|https?:|@|[<>]|^订单|^交易类型|^银行卡|^备注|储蓄卡|借记卡|信用卡\s*\(|尾号|[卡行][\s*:x-]*\d{4}|\(\s*[*xX\d]{4,}\s*\)|[¥$€£]|商品金额|已优惠/i.test(name)) bad = true
+      fields.push({ type: 'm', pos: rest.search(/[^\s|]/), value: name })
     }
     fields.sort((a, b) => a.pos - b.pos)
     if (new Set(fields.map(f => f.type)).size !== fields.length) bad = true
-    return { fields, bad, cash }
+    return { fields, bad, cash, entries, transfer, auxiliary: !cash && !dated && !name && !!raw }
   }
 
   function record(parts, source) {
@@ -114,11 +158,12 @@
     if (/退款|原路退回|退货款|退还/.test(merchant)) {
       if (sign === '-') return null
       kind = 'refund'
-    } else if (/信用卡还款|花呗还款|提现|零钱充值|余额充值|(?:余额宝|零钱通)[\s-]*(?:转入|转出)|不计收支/.test(merchant)) {
+    } else if (Ledger.internalTransfer(merchant) || /不计收支/.test(merchant) ||
+        (sign !== '-' && (/转[账帐]|转入|转出/.test(merchant) || parts.some(f => f.transfer)))) {
       kind = 'neutral'
     }
-    const methods = new Set(parts.map(f => f.funding).filter(Boolean))
-    return { source, merchant, date, cents, kind, order: '', ...(!sign ? { unsigned: true } : {}), ...(methods.size === 1 ? { funding: [...methods][0] } : {}) }
+    const funding = Ledger.fundingFor(parts.flatMap(f => f.entries || []), kind)
+    return { source, merchant, date, cents, kind, order: '', ...(!sign ? { unsigned: true } : {}), ...(funding ? { funding } : {}) }
   }
 
   function candidates(lines, source) {
@@ -200,8 +245,8 @@
           result[headingAt].line = '账单'
           line = line.replace(groupedTime,'$1'+shared+' $2')
         } else shared = ''
-      } else if (line.match(datePattern) || summary.test(line) || heading.test(line)) shared = ''
-      const segments = summary.test(line) ? [line] : unwrap(line, now, context)
+      } else if (line.match(datePattern) || isSummary(line) || heading.test(line)) shared = ''
+      const segments = isSummary(line) ? [line] : unwrap(line, now, context)
       for (const segment of segments) result.push({line:segment,context})
     }
     return result
@@ -209,8 +254,10 @@
 
   function parse(text, now = new Date()) {
     if (typeof text !== 'string' || !text.trim() || text.length > 40000) throw new Error(invalid)
-    const body = text.normalize('NFKC').replace(/[\u200b-\u200f\ufeff]/g, '').replace(/[−–—﹣]/g, '-').replace(/帐单/g, '账单')
-      .replace(spaced,word=>word.replace(/[ \t]/g,''))
+    const body = text.normalize('NFKC').replace(/[\u200b-\u200f\ufeff]/g, '').replace(/[−–—﹣]/g, '-').replace(/帐/g, '账')
+      .replace(spaced,word=>word.replace(/[ \t]/g,'')).replace(/[ \t]+/g, ' ')
+      .replace(/[•·●]{2,}(?= *\d{4})/g, '****')
+      .replace(/(储蓄卡|借记卡|信用卡|贷记卡|银行卡|尾号)-(\d{4})(?![\d.])/g, '$1($2)')
       .replace(/(\d)[ \t]*:[ \t]*(?=\d{2})/g, '$1:')
       .replace(/(\d)[ \t]*[。\.][ \t]*(?=\d)/g, '$1.')
       .replace(/(\d)[ \t]*([年月])[ \t]*(?=\d)/g, '$1$2').replace(/(\d)[ \t]+日/g, '$1日')
@@ -218,7 +265,9 @@
     if (sensitive.test(body.replace(/[ \t-]/g, '')) || /(?:^|\D)1[3-9]\d{9}(?!\d)/.test(body.replace(/[ \t-]/g, '')))
       throw new Error('文字中含有敏感信息，请仅截取账单列表。')
     if (isDetail(body)) throw new Error('检测到单笔详情，请切换到多笔账单列表。')
-    let wx = /微信|财付通/.test(body), ali = /支付宝/.test(body)
+    let wx = /^微信(?:支付)?\s*(?:全部)?(?:账单|交易|收支明细|我的账单|$)/m.test(body)
+    let ali = /^支付宝\s*(?:全部)?(?:账单|交易|收支明细|我的账单|$)/m.test(body)
+    if (!wx && !ali) { wx = /微信|财付通/.test(body); ali = /支付宝/.test(body) }
     if (!wx && !ali) { wx = /零钱通/.test(body); ali = /花呗|余额宝/.test(body) }
     const source = wx === ali ? '' : wx ? '微信' : '支付宝'
     const words = layout(body, now)
@@ -230,12 +279,18 @@
         if (!/\d/.test(line) && /^[+-]?¥?\s*\d+(?:\.\d{1,2})?元?$/.test(words[i+1]?.line||'')) i++
         continue
       }
-      if (summary.test(line) && !/^(?:余额|账户余额)\s*\d{1,2}[-月/]/.test(line)) {
+      const compact = line.split(separator).at(-1).replace(/\s/g, '')
+      const prefix = compact.match(account) || compact.match(otherSide)
+      if (prefix && compact === prefix[0]) {
+        const next = words[i+1]?.line || ''
+        const value = next.split(separator)[0].replace(datePattern, '').trim()
+        if (Ledger.fundingOf(value) && !next.match(amountPattern)) line += ' ' + words[++i].line
+      }
+      if (isSummary(line) || (/^(?:账户)?余额$/.test(line) && /^¥?\s*\d/.test(words[i+1]?.line || '') && !words[i+1].line.match(datePattern))) {
         afterSummary = !/\d/.test(line)
         lines.push(null)
         continue
       }
-      if (/^(?:付款方式|支付方式):?$/.test(line) && globalThis.Ledger?.fundingOf(words[i+1]?.line)) { i++; continue }
       if (heading.test(line) || filter.test(line)) { lines.push(null); continue }
       if (failed.test(line) && !/\d/.test(line)) {
         // A separate unsuccessful status belongs to the row immediately above it.
@@ -243,12 +298,17 @@
         lines.push(null)
         continue
       }
-      if (/^(?:交易成功|已支付|已完成|支付成功|付款成功)$/.test(line) || category.test(line) ||
-          /^(?:付款方式|支付方式|交易分类|账单分类)[:\s]/.test(line) && !line.match(datePattern) ||
-          globalThis.Ledger?.fundingOf(line)) continue
+      if (/^(?:交易成功|已支付|已完成|支付成功|付款成功)$/.test(line)) continue
       if (/^(?:上午|下午|晚上|中午)?\d{1,2}:\d\d(?::\d\d)?$/.test(words[i+1]?.line || '')
           && !line.includes(':') && line.match(datePattern)) line += ' ' + words[++i].line
       const item = splitLine(line, now, context)
+      // 独立的账户或分类行只补充紧邻上方的字段。表头、摘要、失败状态或残缺行均切断关联。
+      if (!item.bad) {
+        const owner = item.auxiliary ? lines.at(-1)?.at(-1) : item.fields[0]
+        if (owner && item.entries.length) (owner.entries ||= []).push(...item.entries)
+        if (owner && item.transfer) owner.transfer = true
+        if (item.auxiliary) continue
+      }
       if (afterSummary && item.cash && item.fields.length === 1) {
         afterSummary = false
         continue

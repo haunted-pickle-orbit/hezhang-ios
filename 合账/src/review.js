@@ -6,7 +6,7 @@ function quickSetup(){
     '<label id="qlabel" '+(enabled?'':'hidden')+'>单笔上限（元）<input id="qlimit" inputmode="decimal" maxlength="8" value="'+(enabled?book.quickLimit/100:50)+'"></label>':
     '<p class="banner">'+(demo?'正在演示，请先退出演示。':'这是电脑预览。')+' 在 iPhone 合账里打开此页，可以设置直接入账的金额上限。</p>'
   sheet('操作按钮记账',controls+
-    '<p class="subhint">在支付完成页长按操作按钮。已设上限也适用于操作按钮识别的账单，超额将待核对。</p>'+
+    '<p class="subhint">在收付款或余额页长按操作按钮。单笔上限适用于收支，超额需核对。</p>'+
     '<div id="qwarn"></div>'+btn(allowed?'savequick':'close',allowed?'保存设置':'知道了','primary full'))
   if(allowed)by('qenable').onchange=()=>by('qlabel').hidden=!by('qenable').checked
 }

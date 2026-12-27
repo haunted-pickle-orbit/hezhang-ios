@@ -72,7 +72,7 @@ test('支付宝列表筛选区的付款方式不是详情，日期旁分类与�
   assert.deepEqual(result.rows.map(r=>[r.merchant,r.cents,r.date,r.funding]), [
     ['小桥餐厅',1530,'2024-11-25 11:50:00',undefined],
     ['田园商店',1010,'2024-11-24 18:23:00','农业银行储蓄卡'],
-    ['星河便利店',805,'2024-11-20 12:40:00',undefined]
+    ['星河便利店',805,'2024-11-20 12:40:00','花呗']
   ])
   assert.doesNotMatch(JSON.stringify(result),/0000|付款方式|餐饮美食/)
 })
@@ -105,4 +105,64 @@ test('筛掉优惠、未完成与银行卡号，普通详情仍交单笔识别',
   const detail='支付宝\n全部账单\n账单详情\n小桥商场-19.80\n交易成功\n付款方式 工商银行信用卡(0000)\n付款时间 2025年12月20日 10:50'
   assert.equal(BillList.isDetail(detail),true)
   assert.throws(()=>parse(detail),/单笔/)
+})
+
+test('多行交易的账户与分类同行、跨行或紧邻金额，不借给下一笔', () => {
+  const result = parse('支付宝账单\n付款方式\n花呗\n' +
+    '微光书店 -11.00\n12月22日 09:50\n' +
+    '海风小馆 -12.00\n餐饮美食 工行借记卡（4321） 12月21日 08:15\n' +
+    '风铃超市\n日用百货 | 农行储蓄卡(4321)\n-13.00\n12月20日 15:25\n' +
+    '蓝天书屋 -14.00 12月20日 14:00\n支付宝账户余额\n' +
+    '晨光花店 农行信用卡(4321) -15.00 12月20日 13:00\n' +
+    '深林茶室 -16.00\n12月19日 11:22 | 扣款账户\n工行储蓄卡(4321)\n' +
+    '清风地铁 -17.00\n12月18日 10:00\n账户余额 ¥88.00')
+  assert.deepEqual(result.rows.map(r => [r.merchant, r.funding]), [
+    ['微光书店', undefined], ['海风小馆', '工商银行储蓄卡'], ['风铃超市', '农业银行储蓄卡'],
+    ['蓝天书屋', '余额'], ['晨光花店', '农业银行信用卡'], ['深林茶室', '工商银行储蓄卡'], ['清风地铁', undefined]
+  ])
+  assert.equal(result.skipped, 0)
+  assert.doesNotMatch(JSON.stringify(result), /4321|餐饮美食|日用百货|扣款账户/)
+})
+
+test('列表按收支方向识别银行卡与零钱，不从收单机构、收款方或相反方向猜测', () => {
+  const result = parse('微信支付账单\n' +
+    '苹果小铺 -3.00 今天 12:05\n收款银行卡   工行信用卡(4321)\n收单机构\n农业银行\n' +
+    '水晶超市 -4.00 今天 11:05 | 收款银行\n农行借记卡(4321)\n' +
+    '月光影院 -5.00 今天 10:05\n收款账户 工行\n扣款账户 微信零钱\n' +
+    '校内补助 +6.00 今天 09:05 收款账户：工行借记卡(4321)\n付款方式 花呗\n' +
+    '勤工补助 +7.00 今天 08:05\n到账方式\n农行\n' +
+    '校内奖励 +8.00 今天 07:05\n转入账户 微信零钱\n' +
+    '午餐补贴 +9.00 今天 06:05\n扣款账户 农行储蓄卡(4321)\n' +
+    '退款-商场 +10.00 今天 05:05\n退款去向 微信零钱通')
+  assert.deepEqual(result.rows.map(r => [r.kind, r.funding]), [
+    ['expense', undefined], ['expense', undefined], ['expense', '零钱'], ['income', '工商银行储蓄卡'],
+    ['income', '农业银行'], ['income', '零钱'], ['income', undefined], ['refund', '零钱通']
+  ])
+  assert.doesNotMatch(JSON.stringify(result), /4321|收单机构|扣款|到账|收款|付款方式/)
+})
+
+test('未注明方向的转账、正额划转不当作收入，平台标题与真实账户分别保留', () => {
+  const result = parse('支付宝账单\n转账-来自示例 +12.00 今天 09:11\n' +
+    '余额宝转入 +8.00 今天 08:22\n本人账户互转 +4.00 今天 07:33\n' +
+    '示例咖啡 -6.00 今天 06:44\n扣款账户 微信零钱\n' +
+    '示例市场 -5.00 今天 05:55\n工行储蓄卡\n农行储蓄卡')
+  assert.equal(result.source, '支付宝')
+  assert.deepEqual(result.rows.map(r => r.kind), ['neutral', 'neutral', 'neutral', 'expense', 'expense'])
+  assert.equal(result.rows[3].funding, '零钱')
+  assert.equal(result.rows[4].funding, undefined)
+})
+
+test('收款银行与收单机构被分隔符拆开后仍排除，带遮挡符的卡尾不会当作金额', () => {
+  for (const [account, expected] of [
+    ['商户收款银行卡\n工行储蓄卡（4321）', undefined],
+    ['收款银行 | 农行借记卡（4321）', undefined],
+    ['收单机构 ｜ 工商银行', undefined],
+    ['扣款账户 ｜ 工行储蓄卡-4321', '工商银行储蓄卡'],
+    ['支付方式：农行储蓄卡(••••4321)', '农业银行储蓄卡']
+  ]) {
+    const result = parse('微信账单\n湖畔书店 -7.25 今天 10:55\n' + account)
+    assert.deepEqual(result.rows.map(r => [r.cents, r.funding]), [[725, expected]], account)
+    assert.equal(result.skipped, 0)
+    assert.doesNotMatch(JSON.stringify(result), /4321/)
+  }
 })

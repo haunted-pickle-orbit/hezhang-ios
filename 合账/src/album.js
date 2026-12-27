@@ -14,7 +14,8 @@ by('album').onchange=ev=>{
   const files=Array.from(ev.target.files)
   ev.target.value=''
   if(!files.length||demo)return
-  albumSession={files,rows:[],bad:[],skipped:0}
+  if(masked)return error(Error('请先显示金额，再核对截图。'))
+  albumSession={files,rows:[],bad:[],skipped:0,balances:[]}
   prepareEngine('cache').catch(error)
 }
 by('modelFile').onchange=ev=>{
@@ -68,18 +69,25 @@ async function prepareEngine(mode,file){
         const meta=[],file=s.files[i]
         const base=new Date(file.lastModified||now)
         if(!Number.isFinite(+base)||base.getFullYear()<2000||+base>+now)base.setTime(+now)
-        const result=PhotoBatch.parse(text,base,meta)
-        s.skipped+=result.skipped
         // 只存指纹和序号。相对日期已被手工修正时也不会再问一次。
         const key=file.size<=20*1024*1024?sha256(new Uint8Array(await file.arrayBuffer())):''
+        const snap=Balances.parse(text,base,true)
+        if(snap){
+          s.skipped+=snap.skipped||0
+          snap.items.forEach((b,j)=>s.balances.push({...b,funding:Accounts.cashKey(b.funding),pic:i,photoKey:key?key+'-'+j:''}))
+          continue
+        }
+        const result=PhotoBatch.parse(text,base,meta)
+        s.skipped+=result.skipped
         result.rows.forEach((row,j)=>s.rows.push({...row,...meta[j],pic:i,
           photoKey:key?key+'-'+j:'',baseDate:[base.getFullYear(),two(base.getMonth()+1),two(base.getDate())].join('-')}))
       }catch{s.bad.push(i+1)}
       progress(i+1,s.files.length)
     }
     if(stopped())return
+    if(s.balances.length)return await showBalanceReview(s)
     if(!s.rows.length){
-      sheet('没有识别出账单','<p class="bodycopy">请换用清晰的微信或支付宝账单截图。没有写入记录。</p>'+btn('photoRetry','重新选图','primary full'))
+      sheet('没有识别出账单','<p class="bodycopy">请选带有明确账户和金额的收支或余额截图。没有写入记录。</p>'+btn('photoRetry','重新选图','primary full'))
       s.files=[]
       return
     }
@@ -96,7 +104,8 @@ function allPending(group){
   showPhotos()
 }
 function feedback(s){
-  return [s.added?'已入账 '+s.added+' 笔 · '+cash(s.sum):'',
+  return [s.balanceInfo,s.added?'已入账 '+s.added+' 笔'+(s.sum?' · 支出 '+cash(s.sum):'')+(s.income?' · 收入 '+cash(s.income):''):'',
+    ...(s.flow||[]),
     s.duplicates?'已跳过 '+s.duplicates+' 笔重复':'',
     s.bad.length?'第 '+s.bad.join('、')+' 张未识别':'',
     s.skipped?s.skipped+' 行不完整':''].filter(Boolean)
@@ -129,7 +138,8 @@ async function routePhotos(s){
       book=next
       pending=Intake.outstanding(book,allDrafts)
       month=months(auto)[0];reset()
-      s.added=auto.length;s.sum=totals(auto).net
+      s.added=auto.length;s.sum=totals(auto).net;s.income=totals(auto).income
+      s.flow=Accounts.summary(auto).map(g=>[Accounts.label(g.funding),g.income?'收入 '+cash(g.income):'',g.expense?'支出 '+cash(g.expense):''].filter(Boolean).join(' · '))
       render()
     }finally{saving=false}
     if(!visibleAlbum(s))return
@@ -189,7 +199,7 @@ function showPhotos(scroll=0){
   const status={incomplete:'待补充',possible:'疑似重复',conflict:'订单信息冲突',ok:''}
   const list=rows.map((r,i)=>{
     const locked=r.state==='conflict'||r.state==='incomplete'
-    const meta=[s.drafts?'草稿 '+(r.pic+1):'图 '+(r.pic+1),r.source,r.funding,r.kind!=='expense'?names[r.kind]:''].filter(Boolean)
+    const meta=[s.drafts?'草稿 '+(r.pic+1):'图 '+(r.pic+1),r.source,Accounts.label(r.funding),r.kind!=='expense'?names[r.kind]:''].filter(Boolean)
     const date=r.date.slice(0,10)+(r.date.endsWith(' 00:00:00')?'':r.date.slice(10,16))+(r.needsDate?' · 待核日期':'')
     return '<div class="photoRow"><input type="checkbox" class="photoPick" value="'+i+'" aria-label="选择第 '+(i+1)+' 笔" '+(locked?'disabled':'')+(r.checked?' checked':'')+'>'+
       btn('editphoto','<span class="row"><b class="grow">'+e(r.merchant||'补充商户')+'</b><strong>'+(r.kind==='expense'?'−':r.kind==='neutral'?'':'+')+cash(r.cents)+'</strong></span>'+
@@ -311,6 +321,7 @@ async function savePhotos(){
     pending=pending.filter(d=>!done.includes(d.uid))
   }
   month=months(added)[0];reset()
-  try{await save(next,'已导入 '+added.length+' 笔，可撤销','list',true)}
+  const income=sum(added,'income')
+  try{await save(next,'已导入 '+added.length+' 笔'+(income?' · 收入 '+cash(income):'')+'，可撤销','list',true)}
   catch(err){pending=old;throw err}
 }

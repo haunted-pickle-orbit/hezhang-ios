@@ -65,7 +65,7 @@ function hero(rows,filtered=false){
   return '<section class="summary"><div class="cap">'+title+ibtn('mask',masked?'EyeOff':'Eye',masked?'显示金额':'隐藏金额')+
     '<span class="grow"></span>'+(demo?btn('exit','退出演示','tag'):'')+
     (month!==nowMonth()?btn('thismonth','回到本月','todayLink'):'')+'</div>'+
-    '<div class="total'+size+'">'+display+'</div><div class="twocol">'+zone('收入',t.income)+zone('结余',t.balance)+'</div>'+
+    '<div class="total'+size+'">'+display+'</div><div class="twocol">'+zone('收入',t.income)+zone('结余',t.balance)+btn('accounts',icon('Wallet')+'账户','openWallet')+'</div>'+
     trend(rows)+'</section>'
 }
 function trend(rows){

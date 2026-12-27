@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-for (const f of ['ledger', 'schema', 'receipt', 'billlist', 'quick', 'wxdetail','wxcards','alicards','matching','capture', 'inbox']) require('../src/' + f + '.js')
+for (const f of ['ledger', 'schema', 'receipt', 'billlist', 'quick', 'wxdetail','wxcards','alicards','accounts','balances','income','bankspend','matching','capture', 'inbox']) require('../src/' + f + '.js')
 const now = new Date(2026, 11, 27, 19, 15)
 const book = BookSchema.fresh()
 const draft = { uid: 'draft-a', reason: '直接入账未开启。', merchant: '云杉咖啡', kind: 'expense',

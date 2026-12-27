@@ -48,7 +48,7 @@ async function nativeHome(){
     note='已记入'+r.source+kinds[r.kind]+' '+money(amount)
   }
   async function details(r){
-    const text=[when(r),r.source+' · '+(r.funding||'未标明扣款方式'),r.category+' · '+kinds[r.kind]+' '+money(r.cents),r.note].join('\n')
+    const text=[when(r),r.source+' · '+(Accounts.label(r.funding)),r.category+' · '+kinds[r.kind]+' '+money(r.cents),r.note].join('\n')
     const n=await ask(r.merchant,text,['返回','删除这笔'])
     if(n===1&&await ask('确认删除这笔记录？',r.merchant+'  '+money(r.cents)+'\n仅从本机账本删除。',['确认删除'])===0){
       const b=book()
@@ -172,7 +172,7 @@ async function nativeHome(){
         a.addTextField('商户或用途',merchant)
         a.addTextField('人民币金额（元）',price)
         a.addTextField('日期或日期和时间',date)
-        const missing=!['微信','支付宝'].includes(source)||!Object.keys(kinds).includes(kind)
+        const missing=!['微信','支付宝','银行'].includes(source)||!Object.keys(kinds).includes(kind)
         a.addAction(missing?'选择平台和类型':'确认入账')
         a.addAction('跳过这笔')
         if(!missing)a.addAction('改平台或收支类型')
@@ -184,7 +184,7 @@ async function nativeHome(){
         price=a.textFieldValue(1).trim()
         date=a.textFieldValue(2).trim()
         if(choice===2||missing){
-          const platforms=['微信','支付宝']
+          const platforms=['微信','支付宝','银行']
           const p=await choose('待核对 · 选择平台',merchant,platforms)
           if(p<0)continue
           const k=await choose('待核对 · 收支类型',merchant,Object.values(kinds))
@@ -200,7 +200,7 @@ async function nativeHome(){
           throw Error('请填写商户、金额和正确日期，如 2026-12-27。草稿已保留。')
         const order=r.order&&source===r.source&&kind!=='refund'&&/^[A-Za-z0-9_-]{6,64}$/.test(r.order)
         const row={source,merchant,date,cents:value,kind,category:kind==='income'?'收入':BookSchema.category(b,merchant),
-          id:order?(source==='微信'?'wx:t:':'ali:t:')+encodeURIComponent(r.order):'list:'+id(),batch,via:d.type==='list'?'list':'inbox',
+          id:order?(source==='银行'?'bank:t:':source==='微信'?'wx:t:':'ali:t:')+encodeURIComponent(r.order):'list:'+id(),batch,via:d.type==='list'?'list':'inbox',
           note:(d.cards?'微信支付卡片':'快捷指令核对')+(date.endsWith(' 00:00:00')?' · 仅日期':''),
           ...(source===r.source&&Ledger.fundings.includes(r.funding)?{funding:r.funding}:{})}
         const match=index.find(row)
@@ -314,6 +314,10 @@ async function nativeHome(){
     item('切换月份',()=>switchMonth(b.rows,sums.refund))
     if(month!==thisMonth())item('回到本月',()=>{month=thisMonth()})
     item('完整界面 · 统计与设置',()=>fullBook())
+    if(b.balances?.length)item('我的账户',async()=>{
+      const report=Accounts.report(b)
+      await choose('当前估算合计 '+money(report.sum),report.list.map(r=>Accounts.label(r.funding)+'  '+money(r.value)).join('\n'),[],'完成')
+    })
     item('导出本机备份',()=>DocumentPicker.exportString(JSON.stringify(b),'合账备份-'+now().slice(0,10)+'.json'))
     const message=['净支出 '+money(sums.net)+'    收入 '+money(sums.income)+'    '+rows.length+' 笔',
       note,ds.length?'草稿未计入收支，点「待核对」处理。':''].filter(Boolean).join('\n')

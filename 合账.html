@@ -339,6 +339,38 @@ input.photoPick:checked:after,input.include:checked:after,.pickdraft:checked:aft
 @media(max-width:345px){.brandmark{display:none}.entry b{font-size:15px}.hist{gap:8px}}
 @media(prefers-reduced-motion:reduce){button{transition:none}button:active,.add:active{transform:none}}
 @media(prefers-reduced-transparency:reduce){.tabs{background:var(--sheet);backdrop-filter:none}}
+
+.twocol{align-items:center;gap:clamp(10px,4vw,24px)}
+.openWallet{display:inline-flex;flex:none;align-items:center;justify-content:center;gap:5px;font-size:13px;font-weight:600;background:var(--wash);border-radius:22px;min-height:35px;margin-left:auto;padding:0 11px;color:var(--ink)}
+.openWallet svg,.otherAccount svg{width:16px;height:16px}
+.walletStrip{background:var(--sheet);border:0;padding:0 14px;border-radius:18px;margin-top:14px;min-height:57px;font-size:14px;gap:8px}
+.walletStrip>svg:first-child{color:var(--brand);width:20px}
+.walletStrip b,.accountItem b{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.walletStrip .grow{min-width:5em}
+.walletTotal{background:var(--wash);padding:19px;border-radius:22px;margin:6px 0 12px}
+.walletTotal small,.accountItem small,.balancePick small{display:block;color:var(--muted);font-size:12px;font-weight:400}
+.walletTotal strong{display:block;letter-spacing:-1.2px;font-size:clamp(24px,8vw,36px);font-weight:580;overflow-wrap:anywhere;margin-top:4px;font-variant-numeric:tabular-nums}
+.accountItem{gap:10px;min-height:68px;font-size:15px}
+.accountItem .grow{min-width:5em}
+.accountItem small{margin-top:4px}
+.accountItem .muted{font-size:13px}
+.accountDot{flex:none;width:11px;height:11px;border-radius:50%;background:#9b96c9;box-shadow:inset 0 1px 1px #ffffff70,inset 0 -1px 2px #0002}
+.color0{background:#36c278}.color1{background:#5b99f1}.color2{background:#249d98}.color3{background:#f27961}
+.otherAccount{display:flex;align-items:center;gap:6px;margin:12px 0}
+.balanceRow{display:grid;grid-template-columns:minmax(0,1fr) minmax(90px,35%);align-items:center;gap:7px 10px;padding:14px 0;border-bottom:1px solid var(--line)}
+.balanceRow label{margin:0;display:grid;grid-template-columns:auto 1fr;align-items:center;gap:4px 9px;color:var(--ink);font-size:15px}
+.balanceRow input{margin:0;min-width:0}
+.balanceRow input[type=checkbox]{width:22px;height:22px;grid-row:span 2;accent-color:var(--brand)}
+.balanceRow input[type=datetime-local],.balanceRow select{grid-column:span 2;font-size:15px;margin:0;min-width:0}
+.balanceRow input[type=text]{text-align:right;padding:9px}
+#balanceSum{font-size:14px;text-align:center;padding:4px}
+@media(max-width:400px){
+ .filters .chip{padding:0 8px;font-size:13px}
+ .filters h2{font-size:16px}
+ .twocol div{display:grid;gap:3px}
+ .openWallet{padding:0 9px}
+ .dhead{flex-wrap:wrap;row-gap:4px}
+}
 </style>
 </head>
 <body>
@@ -757,16 +789,30 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     const result = name && type === '银行卡' ? name : name + type
     return result !== previous ? result : ''
   }
-  const fundingColumns = [
-    '支付方式', '付款方式', '收/付款方式', '收付款方式', '扣款方式', '付款账户', '支付账户', '扣款账户',
-    '付款银行', '扣款银行'
-  ]
-  const fundingLabel = new RegExp('^(?:' + fundingColumns.join('|') + '):?')
+  // 方向相反的字段属于交易对方。只接受完整列名，不匹配「商户收款账户」「收单机构」等。
+  const fundingRoles = {
+    shared: ['收/付款方式', '收付款方式', '收/付款账户', '收付款账户'],
+    expense: ['支付方式', '付款方式', '扣款方式', '付款账户', '支付账户', '扣款账户', '转出账户',
+      '付款银行', '扣款银行', '付款银行卡', '扣款银行卡', '支付银行卡', '扣款卡'],
+    income: ['到账方式', '入账方式', '收款方式', '到账账户', '入账账户', '收款账户', '转入账户',
+      '到账银行', '收款银行', '到账银行卡', '收款银行卡', '转入银行卡'],
+    refund: ['退款去向', '退款方式', '退款账户', '退款到账账户', '退回账户', '退至']
+  }
+  const roleOf = new Map()
+  for (const [role, names] of Object.entries(fundingRoles)) for (const name of names) roleOf.set(name, role)
+  const fundingLabels = Object.freeze([...roleOf.keys()].sort((a, b) => b.length - a.length))
+  const fundingLabel = new RegExp('^(' + fundingLabels.join('|') + '):?')
+  const accountKey = value => key(value).replace(/帐/g, '账')
+  // 对账表的商品说明和备注有时也带有卡片标识。先清理再生成无订单号交易的去重键。
+  const cardSuffix = /((?:银行|工行|农行|建行|中行|招行|交行|邮储|储蓄卡|借记卡|信用卡|贷记卡|银行卡))\s*[-:：]?\s*[(（]?\s*(?:(?:尾号|卡号)(?:为)?[:：]?\s*)?[*xX•·]{0,16}\s*[\d０-９]{4,19}[)）]?/g
+  const description = value => field(value).replace(cardSuffix, '$1')
+    .replace(/[(（]?(?:卡号|尾号)(?:为)?\s*[:：]?\s*[*xX•·]{0,16}\s*[\d０-９]{4,19}[)）]?/g, '').trim()
   const issuer = name => aliasesByBank.get(name.replace(/股份有限公司$/, '').toUpperCase()) || ''
   const unknownBank = /^(?:[\u3400-\u9fffA-Za-z]{1,24}银行|农信社|农村信用社|农商行)$/
 
   function singleFunding(value) {
-    const s = value.replace(/^(?:微信支付|支付宝|微信钱包|微信)[-:·]?/, '')
+    const s = value.replace(/^(?:微信支付|支付宝|微信钱包|微信)\(([^()]+)\)$/, '$1')
+      .replace(/^(?:微信支付|支付宝|微信钱包|微信)[-:·]?/, '')
       .replace(/^使用(?=.+(?:支付|付款)$)/, '').replace(/(?:快捷)?(?:支付|付款)$/, '')
     if (/^零钱通(?:\([^()]{1,25}\))?$/.test(s)) return '零钱通'
     if (/^零钱$/.test(s)) return '零钱'
@@ -794,17 +840,35 @@ https://github.com/nodeca/pako/blob/main/LICENSE
   function fundingOf(value) {
     if (typeof value !== 'string' || value.length > 200) return ''
     const s = key(value).replace(/[\u200c-\u200f]/g, '').replace(/^💳|[>›»]+$/g, '')
-    if (!s || /商品|商户|订单|备注|验证码|手机号|还款|提现|账户充值|收款方|收单|收款银行|服务机构|清算机构/.test(s)) return ''
+    if (!s || /商品|商户|商家|订单|备注|验证码|手机号|还款|提现|账户充值|收款方|收单|收款银行|服务机构|清算机构/.test(s)) return ''
     if (/^组合(?:支付|付款)(?:\(.+\))?$/.test(s)) return '组合支付'
     const parts = s.split(/[+&、]/)
     if (parts.length === 1) return singleFunding(s)
     return parts.every(singleFunding) ? '组合支付' : ''
   }
 
-  function fundingFromText(value) {
+  // 先选与收支方向对应的字段。只有较具体的银行名和卡类可以互补，冲突时保持未知。
+  function fundingFor(entries, kind) {
+    const priority = kind === 'income' ? ['income', 'shared'] :
+      kind === 'refund' ? ['refund', 'income', 'shared', 'expense'] : ['expense', 'shared']
+    let rank = Infinity, found = '', conflict = false
+    for (const [label, method] of entries) {
+      const next = label ? priority.indexOf(roleOf.get(label)) : priority.length
+      if (next < 0 || next > rank) continue
+      if (next < rank) { rank = next; found = ''; conflict = false }
+      if (!fundings.includes(method)) { conflict = true; continue }
+      if (!found || found === method) { found = method; continue }
+      const better = fundingUpgrade(found, method)
+      if (better) found = better
+      else if (!fundingUpgrade(method, found)) conflict = true
+    }
+    return conflict ? '' : found
+  }
+
+  function fundingFromText(value, kind = 'expense') {
     if (typeof value !== 'string' || value.length > 40000) return ''
-    const lines = value.split(/\r\n?|\n/).map(key)
-    let found = ''
+    const lines = value.split(/\r\n?|\n/).map(accountKey)
+    const entries = []
     for (let i = 0; i < lines.length; i++) {
       const label = lines[i].match(fundingLabel)
       if (!label) continue
@@ -814,10 +878,9 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       const suffix = lines[at + 1] || ''
       const method = (/^(?:银联|VISA|MasterCard)?(?:储蓄卡|借记卡|信用卡|贷记卡)(?:\(|尾号|\d|$)/i.test(suffix) &&
         raw && fundingOf(raw + suffix)) || fundingOf(raw)
-      if (!method || (found && found !== method)) return ''
-      found = method
+      entries.push([label[1], method])
     }
-    return found
+    return fundingFor(entries, kind)
   }
 
   const aliases = {
@@ -828,7 +891,6 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     item: ['商品', '商品说明', '商品名称', '交易说明', '商品描述'],
     type: ['交易分类', '交易类型', '类型', '分类'],
     status: ['当前状态', '交易状态', '支付状态', '状态'],
-    funding: fundingColumns,
     order: ['交易单号', '交易订单号', '交易号', '微信支付订单号', '支付宝交易号', '订单号'],
     memo: ['备注', '交易备注']
   }
@@ -856,7 +918,12 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         const wx = /微信支付订单号|当前状态|商户单号|交易单号/.test(signature)
         const source = (ali !== wx ? (ali ? '支付宝' : '微信') : '') || preamble || origin(hint)
         if (!source) throw new Error('无法判断账单来自微信还是支付宝，请选择带原始表头的个人对账文件。')
-        return { source, cols, start: i + 1 }
+        const accounts = []
+        for (const [j, name] of names.entries()) {
+          const label = accountKey(name)
+          if (roleOf.has(label)) accounts.push([j, label])
+        }
+        return { source, cols, accounts, start: i + 1 }
       }
       preamble ||= origin(names.join(' '))
     }
@@ -898,6 +965,13 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     return Number.isSafeInteger(cents) ? cents : null
   }
 
+  function internalTransfer(value) {
+    const s = key(value).replace(/帐/g, '账').replace(/[-·:]/g, '')
+    return /提现|(?:零钱通?|余额宝?)(?:自动)?(?:充值|转入|转出)|(?:充值到?|转入|转出至?)(?:微信|支付宝)?(?:零钱通?|余额宝?)/.test(s) ||
+      /(?:信用卡|花呗|借呗|白条|网商贷|微粒贷).{0,6}还款/.test(s) ||
+      /(?:本人|自己|同名|自有)(?:银行)?(?:账户|银行卡|卡)?(?:间|之间)?(?:互转|转账|转入|转出)|转(?:至|到|入)(?:本人|自己|同名)(?:账户|银行卡)|账户互转/.test(s)
+  }
+
   function kindOf(dir, type, status, item) {
     // 原订单上“已退款”只表示状态，不能再冲减一次；退款以单列的流水为准。
     if (/退款失败|退款关闭|退款中|退款处理中/.test(status)) {
@@ -907,8 +981,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     }
     if (/退款|退回|退还|退货/.test(type) ||
         (!/^支(?:出)?$/.test(dir) && (/退款成功|已退还|已退款|已退回/.test(status) || /^(?:退款|退回)(?:$|[-:： ])/.test(item)))) return 'refund'
-    if (/还款|提现|余额宝转入|余额宝转出|零钱通转[入出]|零钱充值|余额充值/.test(type) ||
-        /^(?:信用卡|花呗|借呗|白条|网商贷|微粒贷).{0,6}还款/.test(item)) return 'neutral'
+    if (/还款/.test(type) || internalTransfer(type) || internalTransfer(item)) return 'neutral'
     if (/^(?:支出|支|付款)$/.test(dir)) return 'expense'
     if (/^(?:收入|收|收款)$/.test(dir)) return 'income'
     if (/^(?:不计(?:入)?收支|其他|中性|\/|--?)$/.test(dir)) return 'neutral'
@@ -924,7 +997,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 
   function parse(rows, sourceHint = '') {
     if (!Array.isArray(rows)) throw new Error('无法读取账单表格。')
-    const { source, cols, start } = header(rows, sourceHint)
+    const { source, cols, accounts, start } = header(rows, sourceHint)
     const records = []
     const seen = new Map()
     let invalid = 0, skipped = 0
@@ -934,7 +1007,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       const cell = name => row[cols[name]]
       const dateCell = text(cell('date'))
       if (aliases.date.includes(key(dateCell)) || /^(?:[-=＊*]{3,}|总计|总共|合计|共计|共\s*\d+\s*笔|收入[:：]|支出[:：]|说明[:：]|温馨提示|导出时间)/.test(dateCell)) continue
-      const type = field(cell('type')), status = field(cell('status')), item = field(cell('item'))
+      const type = description(cell('type')), status = description(cell('status')), item = description(cell('item'))
       const kind = kindOf(key(cell('direction')), type, status, item)
       if (kind === 'skip') { skipped++; continue }
       const date = dateOf(cell('date'))
@@ -942,8 +1015,8 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       if (!date || !kind || cents === null) { invalid++; continue }
       if (!cents) { skipped++; continue }
 
-      const merchant = field(cell('merchant')) || item || type || '未知商户'
-      const note = [...new Set([item, field(cell('memo')), /退/.test(status) ? status : '']
+      const merchant = description(cell('merchant')) || item || type || '未知商户'
+      const note = [...new Set([item, description(cell('memo')), /退/.test(status) ? status : '']
         .filter(s => s && s !== merchant))].join(' · ')
       let category = classify(merchant, item + ' ' + type)
       if (kind === 'income' && category === '其他') category = '收入'
@@ -961,7 +1034,15 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         id = base + ':' + ordinal
       }
       const record = { id, source, date, merchant, note, category, kind, cents }
-      const funding = fundingOf(cell('funding'))
+      const methods = []
+      for (const [index, label] of accounts) {
+        const raw = field(row[index])
+        if (!raw) continue
+        // 微信对账表把同一列「支付方式」用于收支两侧，单笔付款页没有这个约定。
+        const shared = source === '微信' && kind === 'income' && label === '支付方式'
+        methods.push([shared ? '收/付款方式' : label, fundingOf(raw)])
+      }
+      const funding = fundingFor(methods, kind)
       if (funding) record.funding = funding
       records.push(record)
     }
@@ -984,7 +1065,8 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     return { records: [...index.values()], added, duplicates }
   }
 
-  globalThis.Ledger = Object.freeze({ parse, merge, classify, categories, fundingOf, fundingFromText, fundings, bankOf, cardType, fundingUpgrade })
+  globalThis.Ledger = Object.freeze({ parse, merge, classify, categories, fundingOf, fundingFromText, fundings,
+    bankOf, cardType, fundingUpgrade, fundingLabels, fundingFor, internalTransfer })
 })()
 
 ;
@@ -994,13 +1076,14 @@ const fresh = () => ({v:1, rows:[], history:[]})
 const valid = x => typeof x==='string'
 function validate(a){
   if (!a || a.v!==1 || !Array.isArray(a.rows) || !Array.isArray(a.history) ||
+    (a.balances!==undefined&&!Accounts.validSet(a.balances)) ||
     (a.smartCapture!==undefined && typeof a.smartCapture!=='boolean') ||
     (a.quickLimit!==undefined && (!Number.isSafeInteger(a.quickLimit)||a.quickLimit<0||a.quickLimit>1000000)) ||
     (a.scheduleEnabled!==undefined && typeof a.scheduleEnabled!=='boolean') ||
     (a.merchants!==undefined && (!Array.isArray(a.merchants) || !a.merchants.every(m=>m&&valid(m.name)&&m.name.trim()&&Ledger.categories.includes(m.category)))) ||
     ['seen','consumed'].some(k=>a[k]!==undefined&&(!Array.isArray(a[k])||!a[k].every(valid))) ||
     !a.rows.every(t=> t && valid(t.id) && t.id.length && valid(t.merchant) && valid(t.note) &&
-    ['微信','支付宝'].includes(t.source) && Ledger.categories.includes(t.category) &&
+    ['微信','支付宝','银行'].includes(t.source) && Ledger.categories.includes(t.category) &&
     (t.funding===undefined || t.funding==='' || Ledger.fundings.includes(t.funding)) &&
     ['expense','income','neutral','refund'].includes(t.kind) && Number.isSafeInteger(t.cents) && t.cents>0 &&
     valid(t.date) && /^\d{4}-(0[1-9]|1[0-2])-([0-2]\d|3[01]) [0-2]\d:[0-5]\d:[0-5]\d$/.test(t.date) &&
@@ -1178,7 +1261,7 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
     const ali = /支付宝|花呗|余额宝|蚂蚁金服/.test(body)
     const orderText = field(lines, /^(?:微信支付|支付宝)?(?:交易单号|交易订单号|交易号|订单号|转账单号)/).replace(/\s/g, '')
     const order = /^[a-zA-Z0-9_-]{6,64}$/.test(orderText) && /\d/.test(orderText) ? orderText : ''
-    const funding = globalThis.Ledger?.fundingFromText(body)
+    const funding = globalThis.Ledger?.fundingFromText(body,kind)
     return { source: wx === ali ? '' : wx ? '微信' : '支付宝', merchant: merchantOf(lines, best.i, kind),
       date: dateOf(lines, now, kind), cents: best.cents, kind, order, ...(funding ? { funding } : {}) }
   }
@@ -1287,13 +1370,17 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
   'use strict'
 
   const invalid = '请保留账单列表标题、每笔的商户、日期和金额。缺少标题时请保留至少两笔交易。'
-  const detail = /账单详情|交易详情|支付详情|付款详情|付款成功页|交易单号|交易订单号|支付宝交易号|商户单号|商家订单号|订单编号|支付凭证|商户全称|收单机构|交易对方|当前状态|(?:交易|付款|支付)时间[:\d]|收款方[:]|实付金额/
+  const detail = /账单详情|交易详情|支付详情|付款详情|付款成功页|交易单号|交易订单号|支付宝交易号|商户单号|商家订单号|订单编号|支付凭证|商户全称|交易对方|当前状态|(?:交易|付款|支付)时间[:\d]|收款方[:]|实付金额/
   const sensitive = /验证码|动态口令|短信校验码|密码|安全码|银行卡号|身份证|手机号|联系电话|(?:^|\W)(?:OTP|CVV|CVC)(?:\W|$)|\d{15,}/i
   const failed = /失败|交易关闭|已关闭|已取消|已撤销|支付中|退款中|退款处理中|未付款|未支付|待收款|待付款|待支付|等待付款|交易异常|退款关闭|已撤回|未完成|已作废/
   const title = /全部交易|全部账单|账单列表|我的账单|收支明细|交易明细|交易记录|(?:微信(?:支付)?|支付宝)账单|本月(?:收入|支出)|收支统计|20\d\d年\d{1,2}月(?!\d)|(?:^|\n)20\d\d[-/.]\d\d(?:$|\n)/
   const spaced = /微[ \t]*信[ \t]*支[ \t]*付|支[ \t]*付[ \t]*宝|全[ \t]*部[ \t]*(?:账[ \t]*单|交[ \t]*易)|账[ \t]*单[ \t]*列[ \t]*表|(?:支[ \t]*付|付[ \t]*款)[ \t]*方[ \t]*式/g
   const filter = /^(?:交易分类|分类|全部|账户|时间|收支|类型|账单类型|付款方式|支付方式|交易类型|筛选|统计|搜索|支出|收入|[\s|·>›»∨▽⌄▼▾…])+$/
   const category = /^(?:餐饮美食|美食餐饮|日用百货|交通出行|购物消费|休闲娱乐|文化教育|生活服务|医疗健康|服饰装扮|其他消费|商户消费|扫码付款|二维码收付款|转账红包|网络购物|充值缴费|日常消费)$/
+  const otherSide = /^(?:收单机构|支付服务机构|清算机构|(?:商家|商户|对方)(?:收款)?(?:账户|银行卡?|方式)|(?:收款|付款)[方人](?:账户|银行卡?)):?/
+  const account = new RegExp('^(' + Ledger.fundingLabels.join('|') + '):?')
+  const separator = new RegExp('\\s*[|·•]\\s*|\\s+(?=' +
+    Ledger.fundingLabels.join('|') + '|' + otherSide.source.slice(1) + ')')
   const discount = /^(?:已优惠|已省|已减|优惠|原价|优惠券|红包抵扣|抵扣|立减|折扣|商家优惠|订单金额|商品金额|手续费|服务费|应付金额)(?:金额)?(?:$|[:\s¥+\d-])/
   const summary = /(?:支出.*收入|收入.*支出|本月支出|本月收入|总支出|总收入|共\s*\d+\s*笔|收支统计|累计|合计|总计|本月结余|剩余预算|账户余额|可用余额|零钱余额|银行卡余额|余额[:\s¥\d]|已优惠|优惠金额|已节省)|^(?:收入|支出|余额|结余|优惠|小计|总额|手续费)(?:$|[\s:¥+\d-])/
   const heading = /^(?:(?:微信支付|微信|支付宝)?(?:账单|支付账单|交易记录|交易明细|账单列表|全部交易|全部账单|我的账单)?|微信支付|支付宝|微信|收支明细|全部|收入|支出|筛选|分类|搜索|统计|本月|上月|本周|(?:20\d{2}年)?\d{1,2}月|(?:账单|交易)筛选|没有更多了|加载中|查看更多|已全部加载)(?:[ >›»∨…]*)$/
@@ -1303,10 +1390,12 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
   const two = n => String(n).padStart(2, '0')
   function isDetail(text) {
     if (typeof text !== 'string') return false
-    const s = text.normalize('NFKC').replace(/[ \t\r]/g, '').replace(/帐单/g, '账单')
+    const normalized = text.normalize('NFKC').replace(/帐单/g, '账单')
+    const s = normalized.replace(/[ \t\r]/g, '')
     if (detail.test(s.replace(/\n/g,''))) return true
-    // 「支付方式」也可能只是列表上方的筛选按钮。
-    return /付款方式|支付方式|扣款方式/.test(s) &&
+    if ((normalized.match(datePattern) || []).length >= 2 && (normalized.match(amountPattern) || []).length >= 2) return false
+    // 「支付方式」也可能只是列表上方的筛选按钮。「收单机构」不代表本人的扣款银行。
+    return /付款方式|支付方式|扣款方式|收单机构/.test(s) &&
       (!title.test(s) && !title.test(s.replace(/\n/g,'')) || ((s.match(/交易成功|付款成功|支付成功/g) || []).length === 1 &&
         !/本月收入|本月支出|收支统计/.test(s) && (s.match(datePattern) || []).length < 2))
   }
@@ -1348,6 +1437,55 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
     return cents > 0 && Number.isSafeInteger(cents) ? { cents, sign: parts[1] } : null
   }
 
+  function isSummary(line) {
+    if (!summary.test(line)) return false
+    // 「余额 ¥20」为汇总。「支付宝余额 | 12月3日」中的余额是账户。
+    return summary.test(line.replace(datePattern, '').replace(/(?:支付宝)?(?:账户)?余额(?=\s*(?:$|[|·•]))/g, ''))
+  }
+
+  function metadata(raw) {
+    const entries = [], names = []
+    let transfer = false
+    const parts = raw.split(separator)
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i]
+      const token = part.replace(/\s/g, '')
+      if (!token) continue
+      const label = token.match(account) || token.match(otherSide)
+      if (label) {
+        const value = token.slice(label[0].length)
+        // 「收款银行 | 工行」中，分隔符后的银行仍属于收款方。
+        const next = !value && Ledger.fundingOf(parts[i+1])
+        if (next) i++
+        if (label[1]) entries.push([label[1], next || Ledger.fundingOf(value)])
+        continue
+      }
+      const value = part.replace(/^(?:交易分类|账单分类|分类)[:\s]+/, '')
+      const words = value.split(/\s+/)
+      const rest = words.filter(word => {
+        if (!category.test(word)) return true
+        if (word === '转账红包') transfer = true
+        return false
+      }).join(' ')
+      if (!rest || /^(?:交易分类|账单分类)[:\s]/.test(part)) continue
+      let method = Ledger.fundingOf(rest)
+      // 商户和工具只有空格相隔时，后缀必须能独立识别为具名银行或钱包。
+      const chunks = rest.split(' ')
+      if (chunks.length > 1 && (!method || ['储蓄卡', '信用卡', '银行卡'].includes(method))) {
+        for (let i = Math.max(1, chunks.length - 5); i < chunks.length; i++) {
+          const suffix = Ledger.fundingOf(chunks.slice(i).join(''))
+          if (!suffix || (Ledger.cardType(suffix) && !Ledger.bankOf(suffix))) continue
+          names.push(chunks.slice(0, i).join(' '))
+          method = suffix
+          break
+        }
+      }
+      if (method) entries.push(['', method])
+      else names.push(rest)
+    }
+    return { name: names.join(' '), entries, transfer }
+  }
+
   // Keep the horizontal order of fields. Do not split an OCR line between two bills.
   function splitLine(line, now, context) {
     const fields = []
@@ -1357,37 +1495,26 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
       const date = dateOf(raw, now, context)
       if (!date) bad = true
       fields.push({ type: 'd', pos, value: date })
-      return ' '.repeat(raw.length)
+      return '|' + ' '.repeat(raw.length - 1)
     })
     rest = rest.replace(amountPattern, (raw, pos) => {
       const amount = amountOf(raw)
       if (!amount) bad = true
       fields.push({ type: 'a', pos, value: amount })
-      return ' '.repeat(raw.length)
+      return '|' + ' '.repeat(raw.length - 1)
     })
     const cash = fields.some(f => f.type === 'a')
     const dated = fields.some(f => f.type === 'd')
-    let name = rest.replace(/交易成功|支付成功|已完成|已支付|付款成功|已到账|交易完成|已收款/g, ' ')
-      .replace(/^[\s|·>:›•-]+|[\s|·>:›•-]+$/g, '').replace(/\s+/g, ' ')
-    // 日期旁常有分类或渠道。只取同一行标明的付款工具，不跨行向相邻交易借用。
-    let funding = ''
-    if (dated || cash) {
-      const parts = name.split(/\s*[|·•]\s*|\s+(?=(?:付款方式|支付方式|扣款方式))/)
-      name = parts.filter(part => {
-        if (dated && !cash && category.test(part)) return false
-        const method = globalThis.Ledger?.fundingOf(part.replace(/^(?:支付方式|付款方式|扣款方式)\s*:?\s*/, ''))
-        if (method && (dated || parts.length > 1)) { funding = method; return false }
-        return !/^(?:支付方式|付款方式|扣款方式|交易分类|账单分类)(?:\s|:|$)/.test(part)
-      }).join(' ')
-      if (funding) fields[0].funding = funding
-    }
+    const raw = rest.replace(/交易成功|支付成功|已完成|已支付|付款成功|已到账|交易完成|已收款/g, ' ')
+      .replace(/^[\s|·>:›•-]+|[\s|·>:›•-]+$/g, '')
+    const { name, entries, transfer } = metadata(raw)
     if (name && !heading.test(name) && /[a-zA-Z\u3400-\u9fff]/.test(name)) {
-      if (name.length > 72 || /\d{7,}|https?:|@|[<>]|^订单|^交易类型|^银行卡|^备注|储蓄卡|借记卡|信用卡\s*\(|尾号|[¥$€£]|商品金额|已优惠/i.test(name)) bad = true
-      fields.push({ type: 'm', pos: rest.search(/\S/), value: name })
+      if (name.length > 72 || /\d{7,}|https?:|@|[<>]|^订单|^交易类型|^银行卡|^备注|储蓄卡|借记卡|信用卡\s*\(|尾号|[卡行][\s*:x-]*\d{4}|\(\s*[*xX\d]{4,}\s*\)|[¥$€£]|商品金额|已优惠/i.test(name)) bad = true
+      fields.push({ type: 'm', pos: rest.search(/[^\s|]/), value: name })
     }
     fields.sort((a, b) => a.pos - b.pos)
     if (new Set(fields.map(f => f.type)).size !== fields.length) bad = true
-    return { fields, bad, cash }
+    return { fields, bad, cash, entries, transfer, auxiliary: !cash && !dated && !name && !!raw }
   }
 
   function record(parts, source) {
@@ -1398,11 +1525,12 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
     if (/退款|原路退回|退货款|退还/.test(merchant)) {
       if (sign === '-') return null
       kind = 'refund'
-    } else if (/信用卡还款|花呗还款|提现|零钱充值|余额充值|(?:余额宝|零钱通)[\s-]*(?:转入|转出)|不计收支/.test(merchant)) {
+    } else if (Ledger.internalTransfer(merchant) || /不计收支/.test(merchant) ||
+        (sign !== '-' && (/转[账帐]|转入|转出/.test(merchant) || parts.some(f => f.transfer)))) {
       kind = 'neutral'
     }
-    const methods = new Set(parts.map(f => f.funding).filter(Boolean))
-    return { source, merchant, date, cents, kind, order: '', ...(!sign ? { unsigned: true } : {}), ...(methods.size === 1 ? { funding: [...methods][0] } : {}) }
+    const funding = Ledger.fundingFor(parts.flatMap(f => f.entries || []), kind)
+    return { source, merchant, date, cents, kind, order: '', ...(!sign ? { unsigned: true } : {}), ...(funding ? { funding } : {}) }
   }
 
   function candidates(lines, source) {
@@ -1484,8 +1612,8 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
           result[headingAt].line = '账单'
           line = line.replace(groupedTime,'$1'+shared+' $2')
         } else shared = ''
-      } else if (line.match(datePattern) || summary.test(line) || heading.test(line)) shared = ''
-      const segments = summary.test(line) ? [line] : unwrap(line, now, context)
+      } else if (line.match(datePattern) || isSummary(line) || heading.test(line)) shared = ''
+      const segments = isSummary(line) ? [line] : unwrap(line, now, context)
       for (const segment of segments) result.push({line:segment,context})
     }
     return result
@@ -1493,8 +1621,10 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
 
   function parse(text, now = new Date()) {
     if (typeof text !== 'string' || !text.trim() || text.length > 40000) throw new Error(invalid)
-    const body = text.normalize('NFKC').replace(/[\u200b-\u200f\ufeff]/g, '').replace(/[−–—﹣]/g, '-').replace(/帐单/g, '账单')
-      .replace(spaced,word=>word.replace(/[ \t]/g,''))
+    const body = text.normalize('NFKC').replace(/[\u200b-\u200f\ufeff]/g, '').replace(/[−–—﹣]/g, '-').replace(/帐/g, '账')
+      .replace(spaced,word=>word.replace(/[ \t]/g,'')).replace(/[ \t]+/g, ' ')
+      .replace(/[•·●]{2,}(?= *\d{4})/g, '****')
+      .replace(/(储蓄卡|借记卡|信用卡|贷记卡|银行卡|尾号)-(\d{4})(?![\d.])/g, '$1($2)')
       .replace(/(\d)[ \t]*:[ \t]*(?=\d{2})/g, '$1:')
       .replace(/(\d)[ \t]*[。\.][ \t]*(?=\d)/g, '$1.')
       .replace(/(\d)[ \t]*([年月])[ \t]*(?=\d)/g, '$1$2').replace(/(\d)[ \t]+日/g, '$1日')
@@ -1502,7 +1632,9 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
     if (sensitive.test(body.replace(/[ \t-]/g, '')) || /(?:^|\D)1[3-9]\d{9}(?!\d)/.test(body.replace(/[ \t-]/g, '')))
       throw new Error('文字中含有敏感信息，请仅截取账单列表。')
     if (isDetail(body)) throw new Error('检测到单笔详情，请切换到多笔账单列表。')
-    let wx = /微信|财付通/.test(body), ali = /支付宝/.test(body)
+    let wx = /^微信(?:支付)?\s*(?:全部)?(?:账单|交易|收支明细|我的账单|$)/m.test(body)
+    let ali = /^支付宝\s*(?:全部)?(?:账单|交易|收支明细|我的账单|$)/m.test(body)
+    if (!wx && !ali) { wx = /微信|财付通/.test(body); ali = /支付宝/.test(body) }
     if (!wx && !ali) { wx = /零钱通/.test(body); ali = /花呗|余额宝/.test(body) }
     const source = wx === ali ? '' : wx ? '微信' : '支付宝'
     const words = layout(body, now)
@@ -1514,12 +1646,18 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
         if (!/\d/.test(line) && /^[+-]?¥?\s*\d+(?:\.\d{1,2})?元?$/.test(words[i+1]?.line||'')) i++
         continue
       }
-      if (summary.test(line) && !/^(?:余额|账户余额)\s*\d{1,2}[-月/]/.test(line)) {
+      const compact = line.split(separator).at(-1).replace(/\s/g, '')
+      const prefix = compact.match(account) || compact.match(otherSide)
+      if (prefix && compact === prefix[0]) {
+        const next = words[i+1]?.line || ''
+        const value = next.split(separator)[0].replace(datePattern, '').trim()
+        if (Ledger.fundingOf(value) && !next.match(amountPattern)) line += ' ' + words[++i].line
+      }
+      if (isSummary(line) || (/^(?:账户)?余额$/.test(line) && /^¥?\s*\d/.test(words[i+1]?.line || '') && !words[i+1].line.match(datePattern))) {
         afterSummary = !/\d/.test(line)
         lines.push(null)
         continue
       }
-      if (/^(?:付款方式|支付方式):?$/.test(line) && globalThis.Ledger?.fundingOf(words[i+1]?.line)) { i++; continue }
       if (heading.test(line) || filter.test(line)) { lines.push(null); continue }
       if (failed.test(line) && !/\d/.test(line)) {
         // A separate unsuccessful status belongs to the row immediately above it.
@@ -1527,12 +1665,17 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
         lines.push(null)
         continue
       }
-      if (/^(?:交易成功|已支付|已完成|支付成功|付款成功)$/.test(line) || category.test(line) ||
-          /^(?:付款方式|支付方式|交易分类|账单分类)[:\s]/.test(line) && !line.match(datePattern) ||
-          globalThis.Ledger?.fundingOf(line)) continue
+      if (/^(?:交易成功|已支付|已完成|支付成功|付款成功)$/.test(line)) continue
       if (/^(?:上午|下午|晚上|中午)?\d{1,2}:\d\d(?::\d\d)?$/.test(words[i+1]?.line || '')
           && !line.includes(':') && line.match(datePattern)) line += ' ' + words[++i].line
       const item = splitLine(line, now, context)
+      // 独立的账户或分类行只补充紧邻上方的字段。表头、摘要、失败状态或残缺行均切断关联。
+      if (!item.bad) {
+        const owner = item.auxiliary ? lines.at(-1)?.at(-1) : item.fields[0]
+        if (owner && item.entries.length) (owner.entries ||= []).push(...item.entries)
+        if (owner && item.transfer) owner.transfer = true
+        if (item.auxiliary) continue
+      }
       if (afterSummary && item.cash && item.fields.length === 1) {
         afterSummary = false
         continue
@@ -1859,6 +2002,580 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
 })()
 
 ;
+// 余额是某个时间点的存量，收支是流水。仅用余额时间之后的已记流水推算，不累计多次截图。
+;(()=>{
+  'use strict'
+  const common=['零钱','余额','农业银行','工商银行']
+  const wallets=['零钱','余额','零钱通','余额宝']
+  const label=f=>({'零钱':'微信零钱','余额':'支付宝余额','零钱通':'微信零钱通','余额宝':'支付宝余额宝'})[f]||f||'未标明'
+  // 同一银行的一张储蓄卡可以通过微信和支付宝付款。信用账户不计入现金余额。
+  function key(f){
+    const bank=Ledger.bankOf(f)
+    return bank&&Ledger.cardType(f)!=='信用卡'?bank:f||''
+  }
+  const cashKey=f=>wallets.includes(f)||!!Ledger.bankOf(f)&&Ledger.cardType(f)!=='信用卡'?key(f):''
+  const all=[...new Set([...common,...wallets,...Ledger.fundings.map(cashKey).filter(Boolean)])]
+  const pad=n=>String(n).padStart(2,'0')
+  const stamp=d=>[d.getFullYear(),pad(d.getMonth()+1),pad(d.getDate())].join('-')+' '+[d.getHours(),d.getMinutes(),d.getSeconds()].map(pad).join(':')
+  function valid(x){
+    return x&&all.includes(x.funding)&&Number.isSafeInteger(x.cents)&&x.cents>=0&&x.cents<=999999999999&&
+      typeof x.date==='string'&&/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(x.date)&&BookSchema.validDate(x.date)&&
+      ['estimated','second','minute','day'].includes(x.timePrecision)&&
+      (!x.photoKey||/^[a-f0-9]{64}-\d{1,4}$/.test(x.photoKey))
+  }
+  function validSet(rows){
+    return Array.isArray(rows)&&rows.every(x=>valid(x)&&(!x.previous||valid(x.previous)&&x.previous.funding===x.funding))&&
+      new Set(rows.map(x=>x.funding)).size===rows.length
+  }
+  function summary(rows){
+    const groups=new Map()
+    for(const r of rows){
+      if(r.kind==='neutral')continue
+      const f=key(r.funding)
+      const g=groups.get(f)||{funding:f,income:0,expense:0,refund:0,n:0}
+      g[r.kind]+=r.cents;g.n++;groups.set(f,g)
+    }
+    return [...groups.values()]
+  }
+  function report(book,now=new Date()){
+    const until=stamp(now),map=new Map()
+    for(const b of book.balances||[])map.set(b.funding,{...b,value:b.cents,income:0,expense:0,refund:0,uncertain:0})
+    let unknown=0
+    for(const r of book.rows){
+      if(r.kind==='neutral'||r.date>until)continue
+      const f=cashKey(r.funding)
+      if(!f){
+        if(!r.funding||['组合支付','储蓄卡','银行卡'].includes(r.funding))unknown++
+        continue
+      }
+      const acct=map.get(f)
+      if(!acct)continue
+      const dayOnly=r.timePrecision==='day'||r.timePrecision==='unknown'||!r.timePrecision&&r.date.endsWith(' 00:00:00')
+      const precision=dayOnly||acct.timePrecision==='day'?10:r.timePrecision==='minute'||acct.timePrecision==='minute'||
+        !r.timePrecision&&r.date.endsWith(':00')?16:19
+      const a=acct.date.slice(0,precision),t=r.date.slice(0,precision)
+      if(t===a){acct.uncertain++;continue}
+      if(t<a)continue
+      acct[r.kind]+=r.cents
+      acct.value+=r.kind==='expense'?-r.cents:r.cents
+    }
+    const list=[...map.values()]
+    const sum=list.reduce((n,r)=>n+r.value,0)
+    return {list,sum,unknown,uncertain:list.reduce((n,r)=>n+r.uncertain,0)}
+  }
+  // 一次保存同一账户最多一个余额，较早或重复的快照不能覆盖新值。手动校准可明确替换旧记录。
+  function apply(book,items,now=new Date(),manual=false){
+    const values=new Map((book.balances||[]).map(x=>[x.funding,x]))
+    const seen=new Set(),updates=[]
+    let duplicate=0,skipped=0
+    for(const entry of items){
+      const {cents,date,timePrecision='estimated',photoKey}=entry,funding=cashKey(entry.funding)
+      const item={funding,cents,date,timePrecision,...(photoKey?{photoKey}:{})}
+      if(!valid(item)||date>stamp(now)||seen.has(funding)){skipped++;continue}
+      seen.add(funding)
+      const old=values.get(funding)
+      if(old){
+        if(!manual&&photoKey&&[old.photoKey,old.previous?.photoKey].includes(photoKey)||
+           old.date===date&&old.cents===cents){duplicate++;continue}
+        if(!manual&&old.date>=date){skipped++;continue}
+        const {previous,...prev}=old
+        item.previous=prev
+      }
+      values.set(funding,item)
+      updates.push(item)
+    }
+    const next=updates.length?BookSchema.validate({...book,balances:[...values.values()]}):book
+    return {book:next,updates,duplicate,skipped}
+  }
+  function live(book,text,now=new Date()){
+    const parsed=Balances.parse(text,now,true)
+    if(!parsed)return null
+    if(parsed.items.some(r=>!r.funding))throw Error('已识别到余额，但没有账户名称。请从相册导入，选择对应账户。')
+    const items=parsed.items.filter(r=>cashKey(r.funding))
+    const single=items.filter(r=>items.filter(x=>cashKey(x.funding)===cashKey(r.funding)).length===1)
+    const result=apply(book,single,now)
+    result.skipped+=(parsed.skipped||0)+parsed.items.length-single.length
+    const preview=book.smartCapture===false
+    return {...result,status:'balances',preview,report:report(result.book,now),book:preview?book:result.book}
+  }
+  globalThis.Accounts=Object.freeze({common,all,key,cashKey,label,validSet,report,summary,apply,live,stamp})
+})()
+
+;
+// 余额是账户快照，不是流水。只返回可核对的金额和标准账户名，不写账、不保留原文。
+;(() => {
+  'use strict'
+  const pad = n => String(n).padStart(2,'0')
+  function snapshotTime(lines, now) {
+    // 状态栏时钟、上次登录时间、收益日期均不代表余额更新时间。
+    for (let i=0; i<lines.length; i++) {
+      const label = lines[i].match(/^(?:数据|余额|账户)?(?:更新(?:时间|于)?|查询时间|截至(?:时间)?|截止(?:时间)?)[:]?/)
+      if (!label) continue
+      const raw = lines[i].slice(label[0].length) || lines[i+1] || ''
+      const m = raw.match(/^(20\d\d)[年./-](\d{1,2})[月./-](\d{1,2})日?T?(\d{1,2}):(\d\d)(?::(\d\d))?$/)
+      if (!m) continue
+      const [,y,mo,d,h,mi,s='00'] = m
+      const date = new Date(Date.UTC(+y,+mo-1,+d,+h,+mi,+s))
+      if (!+mo || +mo>12 || +d!==date.getUTCDate() || +h>23 || +mi>59 || +s>59) continue
+      return {date:date.toISOString().slice(0,19).replace('T',' '),timePrecision:m[6]?'second':'minute'}
+    }
+    return {date:[now.getFullYear(),pad(now.getMonth()+1),pad(now.getDate())].join('-')+' '+
+      [now.getHours(),now.getMinutes(),now.getSeconds()].map(pad).join(':'),timePrecision:'estimated'}
+  }
+
+  const unit = /^(?:\((?:元|人民币|人民币元|CNY|RMB|¥)\)|人民币(?:元)?|CNY|RMB|¥)[:]?/i
+  function money(text, labeled) {
+    const m = text.match(/^(?:人民币|CNY|RMB)?¥?(\d{1,3}(?:,\d{3}){1,3}|\d{1,12})(?:\.(\d{1,2}))?(?:元|人民币|CNY|RMB)?$/i)
+    if (!m || (!labeled && !m[2] && !/[¥元]|人民币|RMB|CNY/i.test(text))) return null
+    const cents = Number(m[1].replace(/,/g,''))*100 + Number((m[2]||'').padEnd(2,'0'))
+    return Number.isSafeInteger(cents) ? cents : null
+  }
+
+  // 先识别交易页。付款详情中的“剩余余额”和动账通知不能抢占已有识别流程。
+  const transaction = /支付成功|已支付|付款成功|交易成功|扣款成功|收款成功|转账成功|充值成功|提现成功|到账通知|动账|账户变动|余额变动|收支通知|交易通知|消费通知|付款通知|交易提醒|短信通知|快捷支付|交易详情|账单详情|支付详情|账单列表|全部账单|全部交易|交易记录|交易时间|支付时间|付款时间|交易单号|交易对方|付款方式|支付方式|收款方|付款金额|实付|收款金额|退款成功|支付失败|付款失败|交易失败|待付款|已到账|收到转账|向.+付款|使用[^\n]{1,30}(?:支付|付款)|(?:支出|收入|转入|转出|消费|扣款|存入|入账|取款|到账|支付|付款|收款|退款)(?:金额|人民币)?[:¥]?\d+(?:[.,]\d+)?元?/
+  const forbidden = /信用卡|贷记卡|贷记账户|还款|授信|花呗|借呗|白条|贷款|信贷|额度|负债|应还|欠款|分期|透支|外币|美元|港币|港元|欧元|日元|英镑|USD|HKD|EUR|GBP|JPY|[$€£]/i
+  const excluded = /总资产|资产总额|资产合计|总余额|合计|总计|总市值|总负债|收益|利息|年化|利率|积分|优惠|原价|优惠券|红包|手续费|限额|冻结|理财产品|基金市值|累计|笔数|已用|剩余次数/
+  const balance = /^(?:人民币)?(?:活期(?:存款)?|银行卡|储蓄卡|借记卡)?(?:账户|帐户|卡内|卡片|当前|存款|账面|可用|可取|可支取|账户可用|帐户可用|实时|可使用|可用资金)?余额/
+  const debit = /(?:储蓄卡|借记卡|工银灵通卡|牡丹灵通卡|金穗借记卡)/
+  function issuer(s) {
+    const cleaned = s.replace(/^(?:ABC|ICBC)(?=中国)/i,'')
+    const first = cleaned.match(/^([\u3400-\u9fff]{1,12}?银行(?:股份有限公司)?|(?:中国)?[农工建招中交]行|邮储|ABC|ICBC|CCB|BOC|CMB|PSBC)/i)
+    if (!first) return null
+    const bank = Ledger.bankOf(Ledger.fundingOf(first[1]))
+    return {bank,rest:cleaned.slice(first[0].length).replace(/^(?:掌上银行|手机银行|网上银行|ABC|ICBC)/i,'')}
+  }
+
+  function parse(text,now=new Date(),allowUnknown=false) {
+    if (typeof text!=='string'||!text.trim()||text.length>40000) return null
+    const normalized = text.normalize('NFKC').replace(/[\u200b-\u200f\ufeff]/g,'')
+      .replace(/\r\n?/g,'\n').replace(/零[ \t]*钱(?:[ \t]*通)?|余[ \t]*额[ \t]*宝/g,m=>m.replace(/\s/g,''))
+      .replace(/[\t ]+(?=(?:微信)?零钱通?|支付宝余额|余额宝|(?:中国)?(?:工商|农业|建设|招商|交通)银行|(?:昨日|累计)收益|(?:信用卡|贷款|花呗|借呗|可用额度))/g,'\n')
+      .replace(/([\d元])[\t ]+(?=(?:账户|可用)?余额|(?:储蓄卡|借记卡)[(])/g,'$1\n')
+    const lines = normalized.split(/\n+/).map(v=>v.replace(/(20\d\d[年./-]\d\d?[月./-]\d\d?日?)\s+(?=\d\d?:)/,'$1T')
+      .replace(/\s/g,'').replace(/[>›»〉》→]+$/,'')).filter(Boolean)
+    const body = lines.join('\n'), compact = lines.join('')
+    if (!/零钱|余额|储蓄卡|借记卡|灵通卡/.test(compact)) return null
+    if (transaction.test(body) || /(?:支付|付款|交易|收款|扣款)成功|查看详情付款方式|(?:支出|收入|扣款|入账|存入|消费|收款)(?:金额|人民币)?[:¥]?\d/.test(compact) ||
+        /^(?:收入|支出|付款|退款|收款通知|支付通知|资金变动通知|银行通知|余额通知|账单明细)(?:[:\n]|$)/m.test(body) ||
+        /^(?:交易明细|收支明细)(?:[:\n]|$)/.test(body) ||
+        lines.some((line,i)=>/(?:^|[^\d])(?:[+−-]¥?|¥[+−-])\d+[.,]\d{1,2}(?:元)?$/.test(line) &&
+          !excluded.test(line) && !excluded.test(lines[i-1]||''))) return null
+    const privacy = compact.replace(/20\d\d[年./-]\d\d?[月./-]\d\d?日?\d\d?:\d\d(?::\d\d)?/g,'')
+    if (/验证码|校验码|动态口令|支付密码|登录密码|取款密码|安全码|身份证|密码验证|OTP|CVV|CVC|[\w.+-]+@[\w.-]+\.\w+/i.test(privacy) ||
+        /\d{11,}/.test(privacy.replace(/[-‐‑–—]/g,''))) {
+      throw Error('发现敏感信息。请遮住完整号码和验证信息，只保留账户类型及余额。')
+    }
+    const ali = /支付宝|余额宝/.test(compact)
+    const time = snapshotTime(lines,now), items=[]
+    let account=null, bank='', pageBank='', blocked=false, skipped=0, identified=false
+    function finish() {
+      if (account?.seen) {
+        if (account.amount==null||account.ambiguous) skipped++
+        else items.push({funding:account.funding,cents:account.amount,...time})
+      }
+      account=null
+    }
+    function start(funding,isBank) {
+      finish()
+      account={funding,isBank,seen:false,rank:0,amount:null,ambiguous:false,expect:0}
+    }
+    function accept(s,rank) {
+      account.seen=identified=true
+      const valued = unit.test(s)
+      s=s.replace(unit,'')
+      if (!s) { account.expect=rank; return }
+      const cents=money(s,valued||rank>1)
+      if (cents===null||rank<account.rank) return
+      if (rank===account.rank && account.amount!==cents) account.ambiguous=true
+      if (rank>account.rank) {
+        account.rank=rank
+        account.amount=cents
+        account.ambiguous=false
+      }
+    }
+    for (const line of lines) {
+      const pending=account?.expect||0
+      if (account) account.expect=0
+      if (forbidden.test(line)) { finish(); bank=''; blocked=true; continue }
+      if (excluded.test(line)) continue
+      // 仅留下遮挡标记，绝不将卡号或尾号用作账户名称。
+      let s=line.replace(/(?:银行卡号|卡号|账号|账户)?[:]?[\d]{0,8}[*xX•·●]{2,}\d{0,6}/g,'#')
+        .replace(/(?:尾号(?:为)?|末四位|后四位):?\d{4}|\(\d{4}\)/g,'#')
+        .replace(/\(#\)/g,'#')
+      const wallet=s.match(/^(?:微信支付|微信钱包|微信|支付宝|我的)?(零钱通|零钱|余额宝)(?=余额|总金额|金额|可用|人民币|[(:¥\d*#]|$)/)
+      const alipay=ali&&((!bank&&!blocked)||s.startsWith('支付宝'))&&!(account?.funding==='余额宝'&&s.startsWith('可用余额'))&&
+        /^(?:支付宝|我的)?(?:账户|可用)?余额(?=人民币|[(:¥\d*#]|$)/.test(s)
+      if (wallet||alipay) {
+        const name=wallet?wallet[1]:'余额'
+        if (account?.funding!==name) start(name,false)
+        bank=pageBank=''
+        blocked=false
+        s=s.slice(wallet?wallet[0].length:s.indexOf('余额')+2).replace(/^:/,'')
+        s=s.replace(/^(?:总金额|金额|可用余额|余额|可用金额)[:]?/,'')
+        accept(s,3)
+        continue
+      }
+      const head=issuer(s)
+      if (head) {
+        finish()
+        bank=pageBank=head.bank
+        if (!bank) continue
+        s=head.rest
+        start(bank,true)
+      }
+      const card=debit.test(s), masked=s.includes('#')&&!/余额.*#/.test(s)
+      if (card&&!bank) bank=pageBank
+      if (bank&&(card||masked)) {
+        if (!account||account.amount!=null||(masked&&account.masked)) start(bank,true)
+        if (card) account.funding=bank+'储蓄卡'
+        if (masked) account.masked=true
+        s=s.replace(debit,'').replace(/#|\([IⅠⅡⅢ一二三]+类(?:户|账户|卡)?\)/g,'').replace(/^[:·-]/,'')
+      }
+      if (!account) continue
+      const label=s.match(balance)||(!account.isBank&&s.match(/^(?:总金额|金额|可用金额|持有金额)/))
+      if (label) {
+        accept(s.slice(label[0].length).replace(/^:/,''),/可用|可取|可支取/.test(label[0])?2:3)
+      } else if (pending&&!head&&!card&&!masked) {
+        accept(s,pending)
+      } else if (account.isBank&&(card||masked)) {
+        // 无“余额”标签时，只有明确卡片紧邻的带币种或小数的金额可作为候选。
+        if (!s) account.expect=1
+        else if (money(s,false)!=null) accept(s,1)
+      }
+    }
+    finish()
+    // 只有金额而没有行名的余额页只给相册核对，不自动归为支付宝余额或某张卡。
+    if(!identified && allowUnknown && !forbidden.test(compact) && !/银行|总资产|赚取|收益|明细列表|支付给|开通|转账成功/.test(compact)){
+      const matches=lines.map((line,i)=>{
+        const head=line.match(balance)
+        if(!head)return null
+        const value=line.slice(head[0].length).replace(/^:/,'').replace(unit,'')||lines[i+1]||''
+        return money(value,false)
+      }).filter(v=>v!==null)
+      if(matches.length===1)return {items:[{funding:'',cents:matches[0],...time}],skipped:0}
+    }
+    return identified ? {items,skipped} : null
+  }
+  globalThis.Balances=Object.freeze({parse})
+})()
+
+;
+// 仅解析明确的收款详情或到账通知。付款方的支付方式和卡后的余额都不是到账账户。
+;(() => {
+  'use strict'
+  const invalid = '请完整截取收款到账的金额、账户和时间。'
+  const sensitive = '含敏感信息，请只截取收款详情。'
+  const pad = n => String(n).padStart(2, '0')
+  const day = d => [d.getFullYear(), pad(d.getMonth()+1), pad(d.getDate())].join('-')
+  const relative = ['今天','昨天','前天']
+  const dateExpr = /(?:(今天|昨天|前天)|(?:(20\d\d)[年./-])?(\d{1,2})[月/-](\d{1,2})日?|((?:20\d\d)\.\d{1,2}\.\d{1,2}))(?![\d.])(?:\s*(?:周|星期)[一二三四五六日天])?/
+  const clockExpr = /^(?:上午|下午|中午|晚上)?\d{1,2}:\d\d(?::\d\d)?$/
+  const timeLabel = /^(?:到账|收款|收钱|入账|交易|记账|发生)时间:?/
+  const orderLabel = /(?:微信支付订单号|支付宝交易号|交易订单号|交易单号|收款单号|收款订单号|交易流水号|银行流水号|交易号|订单号)/
+  const orderField = new RegExp('(?:^|[\\n ,;])' + orderLabel.source + '[: \\n]*([a-zA-Z0-9_-]{6,64})(?![a-zA-Z0-9_-])','g')
+  const unsafe = /验证码|安全码|校验码|密码|口令|身份证|预留手机|手机号|联系电话|银行卡号|OTP|CVV|CVC/i
+  const risk = /失败|未到账|未收款|未入账|待确认|待收款|待入账|待到账|处理中|到账中|已关闭|已取消|已撤销|冻结|预计到账|延迟到账|等待收款|交易异常|尚未支付|未完成/
+  const notIncome = /退[款回还货]|退至|冲正|撤账|撤销入账|充值|提现|取现|还款|贷款|借款|赎回|本人转|转给自己|转入本人|同名转|自有资金|内部转账|账户互转|自己转|余额宝转[入出]|零钱通转[入出]/
+  const list = /账单列表|交易列表|本月支出|本月收入|收支统计|共\d+笔|全部交易|收支明细|全部账单(?!账单详情)|支出.{0,16}收入|收入.{0,16}支出/
+  // 「转入账户」是收款详情中的到账字段，单独的「转入」仍需核对交易性质。
+  const transfer = /转账|转帐|转入(?!账户|帐户|账号)|汇款|汇入/
+  const wages = /工资|薪资|薪酬|薪金|代发薪|奖金|津贴/
+  const interest = /利息|结息/
+  const bankEvent = /入账|到账|贷方发生额|代发工资|结息|收入(?:工资|奖金|利息|人民币|金额|[¥+\d])|(?:工资|薪资|奖金|利息)收入/
+  const strong = /收款(?:已)?到账|收款成功|收钱成功|收钱到账|已成功收款|已收款|成功收款|收款通知|二维码收款|扫码收款|收款码收款|支付宝到账|零钱到账|余额到账|到账通知|入账通知|入账成功|收到转账|转账收入|转账已收款|收款金额|实际到账|实收金额|到账金额|入账金额|已入账|已到账/
+  const destination = /(?:到账|入账|收款|收钱)(?:账户名称|账户|帐户|账号|银行|方式|渠道)|转入(?:账户名称|账户|帐户|账号)|(?:已)?(?:存入|存至|计入|进入|收至|到账至|入账至|转入至)|已转入|到账到/
+  const rowLabel = /(?:付款方(?!式)|付款人|汇款人|打款方|付款单位|付款账户名|对方户名|对方名称|交易对方|来自)/
+  const nextField = /收款金额|收款时间|收款方式|收款账户|付款方式|支付方式|到账时间|到账账户|入账账户|转入(?:账户|帐户|账号)|交易时间|交易单号|收款单号|交易号|订单号|交易对方|付款方|付款人|查看|账单详情|收款备注|付款备注|备注|手续费|服务费|当前余额|可用余额|账户余额|[。;,¥+>›]/
+
+  function timestamp(body, now) {
+    const entries = []
+    const compact = body.replace(/(今天|昨天|前天|日)(?=\d{1,2}:)/g,'$1 ')
+      .replace(/(20\d\d[./-]\d\d[./-]\d\d)(?=\d\d:)/g,'$1 ')
+    const dates = new RegExp('(?:' + dateExpr.source + ')(?:\\s*((?:上午|下午|中午|晚上)?\\d{1,2}:\\d\\d(?::\\d\\d)?))?', 'g')
+    for (const match of compact.matchAll(dates)) {
+      if (match.index && /\d/.test(compact[match.index-1])) continue
+      const [,word,year,month,date,dotted,time] = match
+      const offset = relative.indexOf(word)
+      let d
+      if (offset>=0) d=new Date(now.getFullYear(),now.getMonth(),now.getDate()-offset)
+      else {
+        const [y,m,n] = dotted ? dotted.split('.') : [year,month,date]
+        const previous=+m*100 + +n > (now.getMonth()+1)*100 + now.getDate()
+        d=new Date(y ? +y : now.getFullYear()-Number(previous),+m-1,+n)
+        if (d.getMonth()+1!==+m||d.getDate()!==+n) return null
+      }
+      const before = compact.slice(Math.max(0,match.index-8),match.index)
+      const rank = /(?:到账|入账|收款|收钱)时间:?\s*$/.test(before) ? 3 : /交易时间:?\s*$/.test(before) ? 2 : 1
+      entries.push({date:day(d),offset,time,rank})
+    }
+    entries.sort((a,b)=>b.rank-a.rank)
+    const best = entries[0]
+    if (best && entries.some(x=>x.rank===best.rank&&(x.date!==best.date||x.time!==best.time))) return null
+    const clocks = compact.split('\n').map(s=>s.replace(timeLabel,'').trim()).filter(s=>clockExpr.test(s))
+    const time = best?.time || (clocks.length===1 ? clocks[0] : '')
+    const parts = time.match(/^(上午|下午|中午|晚上)?(\d{1,2}):(\d\d)(?::(\d\d))?$/)
+    const [,period,h='00',m='00',s='00'] = parts||[]
+    let hour=+h
+    if (hour>23||+m>59||+s>59||(period&&(!hour||hour>12))) return null
+    if (period==='上午'&&hour===12) hour=0
+    if (/下午|晚上|中午/.test(period)&&hour<12) hour+=12
+    return {date:(best?.date||day(now))+' '+pad(hour)+':'+m+':'+s,
+      needsDate:!best||(!time&&best.offset>=0),
+      timePrecision:time?(parts[4]?'second':'minute'):best?'day':'unknown',
+      ...(best?.offset>=0?{relativeDays:best.offset}:{})}
+  }
+
+  // 卡片只能从本段读取时间和金额。前一张末尾的详情入口不属于下一笔。
+  function splitCards(body) {
+    const titles = /(?:微信(?:支付)?|支付宝)?(?:收款已?到账|收款成功|收钱到账|收钱成功|已收款)|支付宝到账|收款通知|入账通知|动账通知|账户变动通知|到账通知/g
+    const markers=[...body.matchAll(titles)]
+    if (markers.length<2) return [body]
+    const starts=[0]
+    for (let i=1;i<markers.length;i++) {
+      const part=body.slice(markers[i-1].index,markers[i].index)
+      // 同一张卡上的「收款通知 / 收款成功」只是一组标题。
+      if (!/¥|\d元|\d\.\d|查看详情|账单详情/.test(part) && markers[i][0]!==markers[i-1][0]) continue
+      let start=markers[i].index
+      const lead=part.match(/(?:^|\n)((?:(?:微信支付|支付宝|微信收款助手|[\u3400-\u9fff]{2,14}银行)\n)?(?:(?:今天|昨天|前天|(?:20\d\d[年./-])?\d{1,2}[月/-]\d{1,2}日?)\s*)?(?:上午|下午|晚上|中午)?\d{1,2}:\d\d(?::\d\d)?\s*)$/)||
+        part.match(/(?:^|\n)((?:微信支付|支付宝|微信收款助手|【?[\u3400-\u9fff]{2,14}银行】?)\s*)$/)
+      if (lead) start-=lead[1].length
+      starts.push(start)
+    }
+    return starts.map((start,i)=>body.slice(start,starts[i+1]))
+  }
+
+  function channel(body) {
+    const wx=/微信(?:支付|收款|零钱|钱包)|财付通|(?:^|\n)微信(?:\n|$)/.test(body)
+    const ali=/支付宝|蚂蚁金服/.test(body)
+    return wx===ali?'':wx?'微信':'支付宝'
+  }
+  function bankHeader(body) {
+    const lines=body.split('\n').slice(0,4)
+    for (const [i,raw] of lines.entries()) {
+      if (/(?:付款|支付|汇款|转出|收单|服务机构|交易对方|对方)/.test(lines[i-1]||''))continue
+      const title=raw.match(/^[【\[]?([\u3400-\u9fff]{2,14}银行|工行|农行|建行|招行|中行|交行|邮储)(?:【|】|\]|$|[ ,]|您|账户|动账|收入|入账|工资|利息|交易提醒)/)
+      const bank=title&&Ledger.bankOf(Ledger.fundingOf(title[1]))
+      if (bank) return bank
+    }
+    return ''
+  }
+  function account(body,bank) {
+    const fields = new Set()
+    const re=new RegExp('(?:'+destination.source+')[ :\\n]*([^\\n;,。>›]{1,60})','g')
+    for (const m of body.matchAll(re)) {
+      const value=m[1].split(nextField)[0].trim()
+      const name=Ledger.fundingOf(value)
+      if (['零钱','零钱通','余额','余额宝'].includes(name)||Ledger.bankOf(name)) fields.add(name)
+    }
+    if (/(?:微信零钱|零钱)到账/.test(body)) fields.add('零钱')
+    if (/(?:支付宝余额|余额)到账/.test(body)) fields.add('余额')
+    if (fields.size>1) return ''
+    const found=[...fields][0]||''
+    if (bank && found && Ledger.bankOf(found)!==bank) return ''
+    const card=bank&&body.match(/(?:您(?:的)?|账户|尾号)\s*[\d*]{0,8}(?:的)?(储蓄卡|借记卡)/)?.[1]
+    return found||(card&&Ledger.fundingOf(bank+card))||bank||''
+  }
+  function payer(body) {
+    const raw=body.match(new RegExp(rowLabel.source+'[: \\n]*([^\\n]{1,90})'))?.[1]
+    const name=raw?.split(nextField)[0].trim()||''
+    if (!name || name.length>48 || !/[\u3400-\u9fffA-Za-z]/.test(name) ||
+        /[<>@:/\\¥+]|尾号|卡号|银行|账户|银行卡|微信支付|支付宝|成功|失败|收款|通知|到账|交易|付款|收入|转账|余额|\d{4}/.test(name)) return ''
+    return name
+  }
+
+  function amount(body) {
+    // 只把明确的实收、入账金额作为候选。可用余额、累计收款和手续费不参与取值。
+    const clean = body.replace(orderField,'\n')
+      .replace(/(?:今日|本月|累计|共计|合计)(?:已)?(?:收款|收钱|收入|入账|到账)?(?:金额|总额)?\s*:?\s*(?:人民币)?[¥+]?\s*[\d,.]+元?/g,' ')
+      .replace(/(?:(?:可用|账户|帐户|当前|卡内|活期|剩余)?余额(?:为)?|手续费|服务费|优惠金额|奖励|积分|返现)\s*:?\s*(?:人民币)?[+\-¥]?\s*[\d,.]+元?/g,' ')
+      .replace(/(?:20\d\d[年./-])?\d{1,2}[月/-]\d{1,2}日?|20\d\d\.\d\d?\.\d\d?/g,' ')
+      .replace(/\d{1,2}:\d\d(?::\d\d)?/g,' ')
+    const found=[]
+    if (/[¥+]\s*[\d,.]*[OoIl][\d,.]|[¥+]\s*\d+\s+\d+\.\d/.test(clean))return null
+    const money=/(?:人民币|[¥+-])?[ \t]*[¥+-]?[ \t]*(?:\d{1,3}(?:,\d{3}){1,2}|\d{1,9})(?:\.\d{1,2})?[ \t]*元?/g
+    for (const m of clean.matchAll(money)) {
+      const raw=m[0].trim(),pos=m.index
+      const before=clean.slice(Math.max(0,pos-24),pos)
+      const after=clean.slice(pos+m[0].length)
+      if (/[\d.]$|\d,$/.test(before)||/^[\d.]|^,\d/.test(after)) continue
+      const net=/(?:实际到账|实际入账|实收|实到账)(?:金额)?[:\s]*$/.test(before)
+      const gross=/(?:交易|订单|收款|付款)金额[:\s]*$/.test(before)
+      const labeled=/(?:收款|收钱|收入|贷记|到账|入账|工资|薪资|利息|结息|金额|收款成功|已收款|转账)[:\s]*$/.test(before)
+      const alone=/^\d+\.\d\d$/.test(raw)&&/(?:^|\n)\s*$/.test(before)&&/^(?:\n|$)/.test(after)
+      if (!/[¥+元-]|人民币/.test(raw)&&!alone&&!((net||gross||labeled)&&(/\./.test(raw)||/金额[:\s]*$/.test(before)))) continue
+      if (raw.includes('-')) return null
+      const match=raw.replace(/人民币|[¥+元,\s]/g,'').match(/^(\d+)(?:\.(\d\d?))?$/)
+      if (!match) return null
+      const cents=+match[1]*100 + +(match[2]||'').padEnd(2,'0')
+      if (!Number.isSafeInteger(cents)||cents<=0) return null
+      found.push({cents,net,gross})
+    }
+    if (found.length===1) return found[0].cents
+    if (found.length===2 && found.some(r=>r.gross)&&found.some(r=>r.net)) {
+      const net=found.find(r=>r.net).cents
+      if (net<=found.find(r=>r.gross).cents) return net
+    }
+    return null
+  }
+
+  function parse(text,now=new Date()) {
+    if (typeof text!=='string'||!text.trim()) return null
+    if (text.length>40000) throw Error(invalid)
+    const body=text.normalize('NFKC').replace(/[\u200b-\u200f\ufeff]/g,'').replace(/\r\n?/g,'\n')
+      .replace(/[−–—﹣]/g,'-').replace(/([\u3400-\u9fff])[ \t]+(?=[\u3400-\u9fff])/g,'$1')
+      .replace(/(\d)[ \t]*[:∶][ \t]*(?=\d\d)/g,'$1:').replace(/(\d)[ \t]*[。\.][ \t]*(?=\d)/g,'$1.')
+      .replace(/(\d)[ \t]*([年月日])[ \t]*/g,'$1$2').replace(/(¥|\+)\s*(?=\d)/g,'$1')
+      .split('\n').map(x=>x.trim()).filter(Boolean).join('\n')
+      .replace(/^\d{1,2}:\d\d(?:\s*(?:[345]G|LTE|Wi-Fi))?\n(?=微信|支付宝|【?[\u3400-\u9fff]{2,14}银行)/i,'')
+    const compact=body.replace(/\s/g,'')
+    if (list.test(compact)||notIncome.test(compact)||/累计(?:工资|利息)|预计收益|收入统计|本人账户转|转至本人|余额互转/.test(compact)||
+        /^(?:(?:微信支付|微信|支付宝)?账单|(?:20\d\d年)?\d{1,2}月(?:\s*[∨▾▼])?)$/m.test(body)||
+        /总资产|我的资产|账户总览|资产明细/.test(compact)) return null
+    const platform=channel(body),bank=bankHeader(body)
+    const bankNotice=!platform && bankEvent.test(compact) && (bank || /银行|借记卡|储蓄卡|尾号/.test(compact)) &&
+      /通知|提醒|详情|账户变动|入账|到账|代发|结息|\d{1,2}:\d\d/.test(compact)
+    const received=strong.test(compact)||/支付宝收钱(?:通知|成功|到账|[¥+\d])|(?:工资|奖金|利息|薪资)(?:到账|入账)/.test(compact)||
+      /(?:交易成功|收入详情)/.test(compact) && /(?:到账|入账|收款)账户|付款方(?!式)|付款人/.test(compact) && /[+¥]/.test(compact)
+    if (!received&&!bankNotice) return null
+    if (/支付成功|付款成功|扣款成功|支付给|付款给|支出|消费人民币|已支付|转出|取款|借方发生额/.test(compact)) return null
+    if (unsafe.test(compact)||/(?:^|\D)(?:\d[ -]*){11,}(?!\d)/.test(body.replace(orderField,'\n'))) throw Error(sensitive)
+    if (risk.test(compact)||/[$€£₩]|美元|港币|外币|日元|USD|JPY|HKD|EUR/i.test(compact)) throw Error(invalid)
+    const rows=[]
+    let skipped=0
+    for (const card of splitCards(body)) {
+      const cents=amount(card),stamp=timestamp(card,now)
+      if (!cents||!stamp) { skipped++;continue }
+      const orders=[...card.matchAll(orderField)].map(m=>m[1]).filter(s=>/\d/.test(s)&&!/^0+$|^1[3-9]\d{9}$/.test(s))
+      if (orders.length>1) { skipped++;continue }
+      const order=orders[0]||''
+      const accountBank=bankNotice?bankHeader(card)||bank:''
+      const funding=account(card,accountBank)
+      const source=channel(card)||platform||(bankNotice?'银行':'')
+      const name=payer(card)
+      const summary=wages.test(card)?'工资':interest.test(card)?'利息':transfer.test(card)?'转账收入':
+        /扫码收款|二维码收款|收款码/.test(card)?'二维码收款':''
+      const merchant=name||summary||(source||'')+'收款'
+      const certain=source&&funding&&(name||summary||order)&&!transfer.test(card)&&!stamp.needsDate&&
+        ['second','minute'].includes(stamp.timePrecision)&&stamp.date.slice(0,10)<=day(now)&&
+        !(source==='支付宝'&&/^零钱/.test(funding)||source==='微信'&&/^余额/.test(funding))&&
+        /到账|成功|已收款|已入账|收入|入账|结息/.test(card)
+      rows.push({source,kind:'income',merchant,cents,...stamp,funding,order,confident:!!certain})
+    }
+    if (!rows.length) throw Error(invalid)
+    const sources=new Set(rows.map(r=>r.source))
+    return {type:'list',incomeCards:true,source:sources.size===1?rows[0].source:'',rows,skipped}
+  }
+  globalThis.IncomeCapture=Object.freeze({parse})
+})()
+
+;
+// 银行消费提醒。银行只来自页面标题或短信签名，支付详情里的收单行不代表付款账户。
+;(() => {
+  'use strict'
+  const pad=n=>String(n).padStart(2,'0')
+  const dateOf=d=>[d.getFullYear(),pad(d.getMonth()+1),pad(d.getDate())].join('-')
+  const event=/动账(?:通知|提醒)|(?:账户|帐户|余额|资金)(?:变动|变更)(?:通知|提醒)|(?:消费|交易|扣款|支出)(?:详情|通知|提醒)|借方发生额/
+  const expense=/支出|消费|扣款|借方发生额|支付(?:人民币|¥|\d)|交易金额:?(?:人民币|¥)?-/
+  const sms=/您(?:的)?(?:尾号|账户|帐户|卡号|储蓄卡|借记卡|\d{4}卡)|尾号[:为]?\d{4}(?:的)?(?:账户|卡|储蓄卡|借记卡)/
+  const skip=/还款|转[账帐入出]|汇款|汇出|提现|取现|取款|存款|存入|贷款|借款|充值|理财|赎回|退款|退回|冲正|撤销|返还|收入|收款成功|到账通知|贷方发生额|结息|工资|信用卡|贷记卡|分期|手续费扣款|代还|红包|失败|未成功|不成功|未支付|未扣款|待支付|待扣款|处理中|待确认|取消|关闭|冻结|预授权|待入账|异常|未完成|外币|境外|美元|日元|港币|欧元|USD|HKD|JPY|EUR|[$€£]/i
+  const other=/收单机构|收单银行|清算机构|支付服务机构|付款方式|支付方式|微信支付订单|支付宝交易号|账单详情|支付详情|付款详情|交易单号|账单列表|收支明细|全部交易|本月支出|支出统计|交易列表|全部账单/
+  const bankTitle=/^(?:中国)?[\u3400-\u9fff]{1,10}银行|^(?:农行|工行|中行|建行|交行|招行|ABC|ICBC|CCB|BOC|CMB)/i
+  function issuer(body) {
+    const banks=new Set()
+    const add=name=>{
+      const bank=Ledger.bankOf(Ledger.fundingOf(name))
+      if(bank)banks.add(bank)
+    }
+    for(const m of body.matchAll(/【([^【】\n]{2,16})】/g))add(m[1])
+    const first=body.split('\n',1)[0].replace(/\s/g,'')
+    const title=first.match(bankTitle)?.[0]
+    if(title){
+      const tail=first.slice(title.length)
+      if(!tail||/^(?:手机银行|掌上银行|动账|账户变动|余额变动|交易|支出|消费|扣款|您|[:·-])/.test(tail))add(title)
+    }
+    return banks.size===1?[...banks][0]:''
+  }
+  function stamp(s,now){
+    const pattern=/(?:^|[^\d])(?:(今天|昨天|前天)|(?:(20\d\d)[年./-])?(\d\d?)[月/-](\d\d?)日?|((?:20\d\d)\.\d\d?\.\d\d?))(?:[ T\n]*(\d\d?):(\d\d)(?::(\d\d))?)?(?![\d.])/g
+    const dates=[...s.matchAll(pattern)]
+    if(dates.length>1)return null
+    let [,relative,y,m,d,dotted,h,mi,sec]=dates[0]||[]
+    if(dotted)[y,m,d]=dotted.split('.')
+    let dt=now
+    const offset=['今天','昨天','前天'].indexOf(relative)
+    if(offset>=0)dt=new Date(now.getFullYear(),now.getMonth(),now.getDate()-offset)
+    else if(m){
+      const previous=+m*100 + +d>(now.getMonth()+1)*100+now.getDate()
+      dt=new Date(y?+y:now.getFullYear()-Number(previous),+m-1,+d)
+      if(dt.getMonth()+1!==+m||dt.getDate()!==+d)return null
+    }
+    if(+h>23||+mi>59||+sec>59)return null
+    return {date:dateOf(dt)+' '+pad(h||0)+':'+(mi||'00')+':'+(sec||'00'),
+      timePrecision:h?(sec?'second':'minute'):dates.length?'day':'unknown',needsDate:!dates.length||!!relative&&!h,
+      ...(offset>=0?{relativeDays:offset}:{})}
+  }
+  function merchant(s){
+    const labeled=/(?:交易对方|对方户名|对方名称|商户(?:名称|全称|简称)?|商家名称|收款方(?:名称)?|消费地点)[:\s]*([^\n,;。]{1,70})/
+    const location=/在([^,;。\n]{2,48}?)(?:刷卡|POS|快捷)?(?:消费|扣款|支付)/
+    const memo=/(?:消费|扣款|支付)\(([^()]{2,48})\)/
+    const name=(s.match(labeled)?.[1]||s.match(location)?.[1]||s.match(memo)?.[1]||'')
+      .split(/交易(?:时间|金额|日期)|消费金额|扣款金额|入账时间|账户余额|可用余额|余额|手续费|交易摘要|交易类型|查看详情|【|[¥<>]/)[0]
+      .replace(/^(?:财付通|微信支付|支付宝|微信)[-·:*]+/,'').trim()
+    if(name.length<2||name.length>48||!/[\u3400-\u9fffA-Za-z]/.test(name)||
+        /尾号|卡号|银行卡|银行|账户|电话|手机|账号|密码|通知|交易时间|[¥@:*]|(?:\d[\s-]*){4}/.test(name)||
+        /^(?:消费|支付|微信|微信支付|支付宝|财付通|快捷支付|网联|银联|未知|商户|特约商户|POS消费|扫码付款)$/.test(name))return ''
+    return name
+  }
+  function amount(s){
+    // 余额、优惠和手续费不是本次扣款额。一次只接受一个带方向或币种的候选。
+    const body=s.replace(/(?:余额(?:为)?|手续费|优惠(?:金额)?|原价|累计消费|剩余额度)(?:\((?:人民币|元|CNY)\))?[:\s]*(?:人民币|CNY|RMB)?[¥\s]*[\d,.]+元?/gi,' ')
+      .replace(/(?:消费|扣款|支付)\([^()\n]{1,48}\)/g,'消费')
+    const token=/(?:借方发生额|(?:消费|支出|扣款|支付|交易)(?:成功)?(?:金额)?(?:\((?:人民币|元)\))?|金额)?[:\s]*[-]?[\s]*(?:人民币|CNY|RMB|¥)\s*[-]?\s*[\d,]+(?:\.\d+)?元?|(?:借方发生额|消费金额|支出金额|扣款金额|交易金额|支付金额|金额|支出|消费|扣款|支付)[:\s]*-?[\d,]+(?:\.\d+)?元?|-\s*\d+\.\d{1,2}(?:元)?/gi
+    const candidates=[...body.matchAll(token)]
+    if(candidates.length!==1)return null
+    const part=candidates[0],raw=part[0]
+    if(!/[¥元]|人民币|CNY|RMB|金额|发生额|\.\d/i.test(raw)||/^(?:[.\dOoIl年月日:时分笔]|[-/]\d)/.test(body.slice(part.index+raw.length)))return null
+    if(/余额(?!变动|变更)|手续费|优惠|原价|累计|额度/.test(body.slice(Math.max(0,part.index-12),part.index)))return null
+    const n=raw.match(/([\d,]+)(?:\.(\d+))?元?$/)
+    if(!n||!/^(?:\d{1,10}|\d{1,3}(?:,\d{3}){1,3})$/.test(n[1])||n[2]?.length>2)return null
+    const cents=Number(n[1].replace(/,/g,''))*100+Number((n[2]||'').padEnd(2,'0'))
+    return cents>0&&Number.isSafeInteger(cents)?cents:null
+  }
+  function parse(text,now=new Date()){
+    if(typeof text!=='string'||!text.trim()||text.length>40000)return null
+    const body=text.normalize('NFKC').replace(/[\u200b-\u200f\ufeff]/g,'').replace(/\r\n?/g,'\n')
+      .replace(/[−–—﹣]/g,'-').replace(/([\u3400-\u9fff])[ \t]+(?=[\u3400-\u9fff])/g,'$1')
+      .replace(/(\d)[ \t]*[:∶][ \t]*(?=\d\d)/g,'$1:').replace(/(\d)[ \t]*时[ \t]*(\d\d)分/g,'$1:$2')
+      .split('\n').map(x=>x.trim()).filter(Boolean).join('\n').replace(/^\d\d?:\d\d(?:\s*(?:4G|5G|LTE))?\n/,'')
+    const compact=body.replace(/\s/g,'')
+    if(other.test(compact)||skip.test(compact)||/额度|消费券|积分兑换|预约扣款|即将扣款|扣款计划|代扣提醒|尚未|预计|拟消费|消费预算/.test(compact)||/^(?:合账来源[:：])?(?:微信|支付宝)/.test(body))return null
+    const bank=issuer(body)
+    if(!bank||(!event.test(compact)&&!sms.test(compact)))return null
+    if(!expense.test(compact))return null
+    if(/验证码|校验码|安全码|口令|密码|手机号|联系电话|身份证|OTP|CVC|CVV/i.test(compact)||
+        /\d{11,}/.test(body.replace(/20\d\d[年./-]\d\d?[月./-]\d\d?日?\s*\d\d?:\d\d(?::\d\d)?/g,'').replace(/[ \t-]/g,'')))
+      throw Error('含敏感信息，请只截取银行消费通知。')
+    const cards=body.split(/\n(?=(?:【[^】]+】)?(?:动账通知|账户变动通知|消费提醒|消费通知|您(?:的)?尾号))/)
+    const rows=[]
+    let skipped=0
+    for(const card of cards){
+      const c=card.replace(/\s/g,'')
+      if(!expense.test(c))continue
+      if(/\+\s*(?:¥|人民币)?\s*\d/.test(card)){skipped++;continue}
+      const cents=amount(card),when=stamp(card,now)
+      if(!cents||!when){skipped++;continue}
+      const name=merchant(card)
+      const funding=bank+(/借记卡|储蓄卡|灵通卡/.test(c)?'储蓄卡':'')
+      const confident=!!name&&!when.needsDate&&['minute','second'].includes(when.timePrecision)&&
+        when.date<=dateOf(now)+' '+pad(now.getHours())+':'+pad(now.getMinutes())+':'+pad(now.getSeconds())
+      rows.push({kind:'expense',source:'银行',merchant:name,cents,...when,funding,order:'',confident})
+    }
+    return rows.length?{type:'list',bankCards:true,source:'银行',rows,skipped}:null
+  }
+  globalThis.BankSpend=Object.freeze({parse})
+})()
+
+;
 // 单笔、截图和表格共用同一套判定。match 只查询，调用方决定是否将本批候选 add 到索引。
 ;(() => {
   'use strict'
@@ -1923,7 +2640,9 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
     if (!f || f === '组合支付') return null
     const bank = ledger?.bankOf?.(f) || f.match(/^(.+银行)(?:储蓄卡|信用卡)?$/)?.[1] || ''
     const card = ledger?.cardType?.(f) || f.match(/(?:信用卡|储蓄卡|银行卡)$/)?.[0] || (bank ? '银行卡' : '')
-    return { bank, type: card || f, card: !!card }
+    // 与余额页采用同一个账户口径。旧版未加载 Accounts 时，按已知扣款行归并借记卡。
+    const account = bank && (globalThis.Accounts?.key?.(f) ?? (card === '信用卡' ? f : bank))
+    return { bank, type: card || f, card: !!card, account }
   }
   function incompatible(a, b) {
     if (!a || !b) return false
@@ -1933,26 +2652,33 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
   }
 
   function describe(row) {
-    const prefix = row?.source === '微信' ? 'wx:' : row?.source === '支付宝' ? 'ali:' : ''
+    const prefix = row?.source === '微信' ? 'wx:' : row?.source === '支付宝' ? 'ali:' : row?.source === '银行' ? 'bank:' : ''
     if (!prefix || !Number.isSafeInteger(row.cents) || row.cents <= 0 ||
         !['income','expense','refund','neutral'].includes(row.kind)) return null
     const order = orderOf(row, prefix), id = text(row.id)
     // Ledger.parse 的无单号标识含文件内出现次序，不能合并两个不同序号。
     const file = !order && id.startsWith(prefix) && /^(?:wx|ali):[fr]:.+:[1-9]\d*$/.test(id) ? id : ''
-    const time = when(row)
+    const time = when(row), pay = payment(row)
     const key = time ? [prefix,row.kind,row.cents,time.day].join('|') : ''
-    return { row, order, file, key, time, name: merchantOf(row), pay: payment(row) }
+    const bankKey = time && pay?.account ? [pay.account,row.kind,row.cents,time.day].join('|') : ''
+    return { row, order, file, key, bankKey, time, name: merchantOf(row), pay }
   }
 
+  const generic = /^(?:银行|支付宝|微信(?:支付)?|银行卡)?(?:收款|入账|到账|转账收入|转账到账|工资|工资收入|薪资|代发工资|利息|活期结息|结息|消费扣款|快捷支付|动账通知|资金变动)$/
   function compare(a,b) {
     if (a.file && b.file && (a.row.kind === 'refund' ||
         a.file.slice(0,a.file.lastIndexOf(':')) === b.file.slice(0,b.file.lastIndexOf(':')))) return null
     const p = a.time.precision, q = b.time.precision
     const dayOnly = p === 'day' || q === 'day'
     const estimated = p === 'estimated' || q === 'estimated'
+    const cross = a.row.source !== b.row.source
     const gap = Math.abs(a.time.seconds - b.time.seconds)
-    if (!dayOnly && gap > (estimated ? 300 : 60)) return null
+    if (!dayOnly && gap > (estimated || cross ? 300 : 60)) return null
     const check = why => result('possible', b.row, why)
+    // 银行摘要可能是渠道名或结算方，入账时刻也可能稍晚。不同系统的流水号不能互相证明。
+    if (cross && (!a.name || !b.name || a.name !== b.name || generic.test(a.name))) {
+      return check('同一银行账户有同日同额的收支，银行摘要和支付平台的交易对方需要核对。')
+    }
     if (!a.name || !b.name) return check('同平台有同额记录，商户信息不足，请核对。')
     if (a.name !== b.name) {
       // OCR 可能读错一个字；分钟和金额一致时让用户对照，不能自动合并不同分店。
@@ -1972,18 +2698,26 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
     const minute = p === 'minute' || q === 'minute'
     const same = minute ? Math.floor(a.time.seconds / 60) === Math.floor(b.time.seconds / 60) : gap === 0
     if (!same) return check('同商户有同额记录，但交易时间略有不同。')
+    if (cross) return result('duplicate',b.row,'银行流水和支付平台记录的账户、交易对方、方向、金额和时间一致。')
     return result('duplicate',b.row,minute ? '平台、商户、收支、金额相同，交易时间在同一分钟。' :
       '平台、商户、收支、金额和交易时间都相同。')
   }
 
   function index(rows = []) {
     const exact = new Map(), buckets = new Map()
+    // 双向查找银行与第三方支付，不以共用一张卡为由把微信和支付宝互相合并。
+    const banks = new Map(), platforms = new Map()
     function add(row) {
       const a = describe(row)
       if (!a) return
       const id = a.order || a.file
       if (id && !exact.has(id)) exact.set(id,row)
       if (!a.key) return
+      if (a.bankKey) {
+        const channel = row.source === '银行' ? banks : platforms
+        if (!channel.has(a.bankKey)) channel.set(a.bankKey,[])
+        channel.get(a.bankKey).push(a)
+      }
       let group = buckets.get(a.key)
       if (!group) buckets.set(a.key,group = { numbered: [], other: [] })
       ;(a.order ? group.numbered : group.other).push(a)
@@ -1997,10 +2731,12 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
         return result('duplicate',hit,a.order ? '同平台的订单号、金额及收支方向相同。' : '对账文件中已出现同一笔流水。')
       }
       const group = buckets.get(a.key)
-      if (!group) return fresh()
       let strong, weak
       // 两边都有明确订单号但单号不同，即便在同秒付给同一店家，也应保留两笔。
-      for (const list of a.order ? [group.other] : [group.other,group.numbered]) {
+      const candidates = group ? (a.order ? [group.other] : [group.other,group.numbered]) : []
+      const other = (row.source === '银行' ? platforms : banks).get(a.bankKey)
+      if (other) candidates.push(other)
+      for (const list of candidates) {
         for (const b of list) {
           const found = compare(a,b)
           if (!found) continue
@@ -2029,11 +2765,11 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
   }
   function one(book,d){
     const {source,kind,merchant,cents,date,order}=d
-    const id=order&&kind!=='refund'&&source?(source==='微信'?'wx':'ali')+':t:'+encodeURIComponent(order):'single:'+uid()
+    const id=order&&kind!=='refund'&&source?(source==='银行'?'bank':source==='微信'?'wx':'ali')+':t:'+encodeURIComponent(order):'single:'+uid()
     return {source,kind,merchant,cents,date,id,note:'快捷指令 · 付款页',via:'quick',...(d.funding?{funding:d.funding}:{}),
       category:BookSchema.category(book,merchant)}
   }
-  function recognize(text,now=new Date()){
+  function fromApp(text){
     let s=String(text||'').trim()
     if(!s||s.length>40000)throw Error('请提供一屏付款详情或账单列表文字。')
     // 快捷指令可以把“获取当前 App”的名称附在首行，避免付款页本身没有平台标识。
@@ -2041,13 +2777,22 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
     if(app){
       const wx=/^(微信|WeChat|com\.tencent\.xin)$/i.test(app[1].trim())
       const ali=/^(支付宝|Alipay|com\.alipay\.iphoneclient)$/i.test(app[1].trim())
-      if(!wx&&!ali)throw Error('请在微信或支付宝的付款页面使用。')
-      s=(wx?'微信支付':'支付宝')+'\n'+s.slice(app[0].length)
+      const bank=Ledger.bankOf(Ledger.fundingOf(app[1].trim().replace(/掌上银行|手机银行$/,'')))||(/^(中国农业银行|农行掌银|农业银行)$/.test(app[1].trim())?'农业银行':/^(中国工商银行|工行手机银行|工商银行)$/.test(app[1].trim())?'工商银行':'')
+      if(!wx&&!ali&&!bank)throw Error('请打开微信或支付宝的账单页面，也可以使用支持的手机银行。')
+      s=(wx?'微信支付':ali?'支付宝':bank)+'\n'+s.slice(app[0].length)
     }
+    return s
+  }
+  function recognize(text,now=new Date()){
+    const s=fromApp(text)
     const compact=s.normalize('NFKC').replace(/[\s\u200b-\u200f\ufeff]/g,'')
     if(/验证码|支付密码|动态口令|银行卡号|身份证号|安全码|一次性密码|短信校验码|(?:^|\D)OTP(?:\D|$)|CVV|CVC|(?:银行卡|储蓄卡|借记卡|信用卡|卡号)[:(]*[\d-]{12,}/i.test(compact))
       throw Error('请移除敏感内容，仅截取付款页。')
     // 先按页面结构分流。单笔的交易单号与底部条码不经过列表的长号码检查。
+    const debit=BankSpend.parse(s,now)
+    if(debit)return {draft:debit,eligible:false,reason:'请核对银行支出。'}
+    const received=IncomeCapture.parse(s,now)
+    if(received)return {draft:received,eligible:false,reason:'请核对到账账户。'}
     const ali=AliCards.parse(s,now)
     if(ali)return {draft:ali,eligible:false,reason:ali.reason}
     const detail=WxDetail.capture(s,now)
@@ -2060,7 +2805,7 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
     }
     if(list)return {draft:{...list,type:'list'},eligible:false,reason:'账单列表需要核对。'}
     const result=Quick.capture(s,now)
-    const funding=Ledger.fundingFromText(s)
+    const funding=Ledger.fundingFromText(s,result.draft.kind)
     if(funding)result.draft.funding=funding
     return result
   }
@@ -2083,7 +2828,7 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
     if(row.cents>book.quickLimit)return hold('金额超过直接入账上限。')
     return {status:'saved',row,book:BookSchema.validate({...book,rows:book.rows.concat(row)})}
   }
-  globalThis.Capture=Object.freeze({index,recognize,decide})
+  globalThis.Capture=Object.freeze({index,recognize,decide,fromApp})
 })()
 
 ;
@@ -2095,7 +2840,7 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
   const unclear = '金额不清楚，请核对原图。'
   const pad = n => String(n).padStart(2, '0')
   const day = d => [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join('-')
-  const sourceOf = s => ['微信', '支付宝'].includes(s) ? s : ''
+  const sourceOf = s => ['微信', '支付宝', '银行'].includes(s) ? s : ''
   const kinds = ['expense', 'income', 'refund', 'neutral']
   const labels = new RegExp(['微信支付', '支付宝', '账单详情', '支付成功', '付款成功', '交易成功', '收款成功',
     '交易单号', '交易订单号', '交易号', '交易对方', '商户名称', '商户全称', '商户单号', '收款方', '当前状态',
@@ -2168,7 +2913,7 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
     let draft
     try {
       // Receipt 对无日期的即时付款默认取当前时间。相册入口只允许用日历日期占位。
-      const originalCards = AliCards.parse(s, base)
+      const originalCards = BankSpend.parse(s, now) || IncomeCapture.parse(s, now) || AliCards.parse(s, base)
       draft = originalCards || Capture.recognize(input, base).draft
     } catch (err) {
       const message = String(err.message || '')
@@ -2226,6 +2971,7 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
 
   // 不保存图像、识别原文或卡号。仅带出影响是否可以免核对的证据。
   function evidence(draft, r, input) {
+    if(draft.incomeCards||draft.bankCards)return {timePrecision:r.timePrecision||'unknown',confident:!!r.confident&&!!r.funding}
     const time = (r.date || '').slice(11)
     const hasSeconds = time && input.includes(time)
     const timePrecision = r.needsDate ? 'unknown' : time === '00:00:00' && !hasSeconds ? 'day' :
@@ -2242,7 +2988,9 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
     const success = /支付成功|付款成功|交易成功|已支付/.test(body)
     const evidence = card ? !!r.funding : list ? !r.unsigned :
       success && (!promo || paid && !draft.wxDetail) && (signed || paid || /(?:付款金额|支付金额)[:¥]*\d/.test(body) || /付款成功|支付成功/.test(body) && /[¥元]/.test(body))
-    return { timePrecision, confident: !!(evidence && !unsafe && r.kind === 'expense') }
+    const received = list && r.kind === 'income' && !r.unsigned && !!Accounts.cashKey(r.funding) &&
+      !/转入|转出|融资|借款|贷款|冲正|红包|赎回|提现|收益预估/.test(r.merchant)
+    return { timePrecision, confident: !!(evidence && !unsafe && (r.kind === 'expense' || received)) }
   }
 
   function materialize(row, batch, id, book) {
@@ -2252,7 +3000,7 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
       throw Error('请核对平台、商户、金额和日期。')
     // 同一原单可多次退款。其他交易与对账文件沿用相同的订单标识。
     const exact = kind !== 'refund' && validOrder(order)
-    const key = exact ? (source === '微信' ? 'wx:t:' : 'ali:t:') + encodeURIComponent(order) : 'list:' + id
+    const key = exact ? (source === '微信' ? 'wx:t:' : source === '银行' ? 'bank:t:' : 'ali:t:') + encodeURIComponent(order) : 'list:' + id
     return {
       id: key, batch, via: 'list', source, merchant, kind, cents, date,
       category: kind === 'expense' ? BookSchema.category(book, merchant) : kind === 'income' ? '收入' : Ledger.classify(merchant),
@@ -2277,6 +3025,8 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
     if(r.needsDate)return '需要确认日期'
     if(!readyTime(r))return '交易时间不完整'
     if(r.date.slice(0,10)>day(now))return '日期晚于今天'
+    if(r.kind==='income'&&r.date>Accounts.stamp(now))return '请核对收入时间'
+    if(r.kind==='income')return r.confident&&Accounts.cashKey(r.funding)?'':'请核对收入和到账账户'
     if(!r.confident||r.kind!=='expense'||/退款|转账|还款|代付|冲正|充值|提现|红包|理财/.test(r.merchant))return '请确认交易类型和金额'
     return ''
   }
@@ -2321,6 +3071,8 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
     return BookSchema.validate({...book,rows:book.rows.concat(added),history:[history,...book.history]})
   }
   function shortcut(book,text,now=new Date()){
+    const balances=Accounts.live(book,Capture.fromApp(text),now)
+    if(balances)return balances
     const {draft}=Capture.recognize(text,now)
     const list=draft.type==='list'
     const raw=String(text).normalize('NFKC')
@@ -2351,7 +3103,7 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
       held.uid='draft-'+uid()
     }
     return {status:'batch',book:next,draft:held,n:rows.length,added:save.length,
-      sum:save.reduce((n,r)=>n+r.cents,0),duplicate,pending:review.length,skipped:draft.skipped||0}
+      sum:save.reduce((n,r)=>n+r.cents,0),groups:Accounts.summary(save),duplicate,pending:review.length,skipped:draft.skipped||0}
   }
   // 仅对展示层过滤。撤销整批入账后，原先被遮盖的草稿还能恢复。
   function outstanding(book,drafts){
@@ -2721,7 +3473,7 @@ window.BookStore={validate, read,write,download,fresh,post,adopt:n=>{revision=n}
     const source = text(d.source), date = text(d.date), kind = text(d.kind)
     const cents = Number.isSafeInteger(d.cents) && d.cents > 0 ? d.cents : 0
     const merchant = text(d.merchant)
-    const prefix = source === '微信' ? 'wx:t:' : source === '支付宝' ? 'ali:t:' : ''
+    const prefix = source === '微信' ? 'wx:t:' : source === '支付宝' ? 'ali:t:' : source === '银行' ? 'bank:t:' : ''
     const order = text(d.order)
     const hasOrder = prefix && kind !== 'refund' && /^[A-Za-z0-9_-]{1,64}$/.test(order)
     const row = {
@@ -2736,7 +3488,7 @@ window.BookStore={validate, read,write,download,fresh,post,adopt:n=>{revision=n}
   }
 
   function canCompare(r) {
-    return ['微信', '支付宝'].includes(r.source) && Number.isSafeInteger(r.cents) && r.cents > 0 &&
+    return ['微信', '支付宝', '银行'].includes(r.source) && Number.isSafeInteger(r.cents) && r.cents > 0 &&
       ['income', 'expense', 'refund', 'neutral'].includes(r.kind) &&
       typeof r.date === 'string' && /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(r.date) && BookSchema.validDate(r.date)
   }
@@ -2902,13 +3654,13 @@ function today(){const d=new Date();return d.getFullYear()+'-'+two(d.getMonth()+
 const nowMonth=()=>today().slice(0,7)
 const label=m=>m.slice(0,4)+'年'+Number(m.slice(5))+'月'
 const names={expense:'支出',income:'收入',refund:'退款',neutral:'不计收支'}
-const platform=s=>s==='微信'?'微信支付':'支付宝'
+const platform=s=>s==='微信'?'微信支付':s
 const sum=(rows,k)=>rows.reduce((n,r)=>r.kind===k?n+r.cents:n,0)
 const totals=rs=>{const expense=sum(rs,'expense'),income=sum(rs,'income'),refund=sum(rs,'refund');return {expense,income,refund,net:expense-refund,balance:income+refund-expense}}
 const months=rows=>[...new Set(rows.map(r=>r.date.slice(0,7)))].sort().reverse()
 const byDate=(x,y)=>y.date.slice(0,10).localeCompare(x.date.slice(0,10))||x.date.localeCompare(y.date)
 const uid=()=>Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)
-const sourceList=['微信','支付宝']
+const sourceList=['微信','支付宝','银行']
 let book=fresh(), backup, demo=false, screen='list', month=nowMonth(), source='',query='',kind='',cat='',fund='',masked=false,limit=70
 let saving=false, timer, staged, rawDraft, pending=[], allDrafts=[], listDraft
 const money=n=>(n<0?'-':'')+'¥'+(Math.abs(n)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})
@@ -3003,7 +3755,7 @@ function hero(rows,filtered=false){
   return '<section class="summary"><div class="cap">'+title+ibtn('mask',masked?'EyeOff':'Eye',masked?'显示金额':'隐藏金额')+
     '<span class="grow"></span>'+(demo?btn('exit','退出演示','tag'):'')+
     (month!==nowMonth()?btn('thismonth','回到本月','todayLink'):'')+'</div>'+
-    '<div class="total'+size+'">'+display+'</div><div class="twocol">'+zone('收入',t.income)+zone('结余',t.balance)+'</div>'+
+    '<div class="total'+size+'">'+display+'</div><div class="twocol">'+zone('收入',t.income)+zone('结余',t.balance)+btn('accounts',icon('Wallet')+'账户','openWallet')+'</div>'+
     trend(rows)+'</section>'
 }
 function trend(rows){
@@ -3038,11 +3790,11 @@ function tile(r){
 }
 function entry(r,idx){
   const pos=r.kind==='income'||r.kind==='refund',neutral=r.kind==='neutral'
-  return btn('detail',tile(r)+'<span class="grow"><b>'+e(r.merchant)+'</b><small>'+platform(r.source)+' · '+(r.note.includes('仅日期')?'仅日期':r.date.slice(11,16))+(r.funding?' · '+e(r.funding):'')+(neutral||r.kind==='refund'?' · '+names[r.kind]:'')+(r.via==='quick'?' · 快捷记账':r.via==='list'?' ':r.via==='inbox'?' · 核对':'')+'</small></span><span class="amt '+(pos?'pos':neutral?'muted':'')+'">'+(masked||neutral?'':pos?'+':'-')+cash(r.cents)+'</span>','entry',idx)
+  return btn('detail',tile(r)+'<span class="grow"><b>'+e(r.merchant)+'</b><small>'+platform(r.source)+' · '+(r.note.includes('仅日期')?'仅日期':r.date.slice(11,16))+(r.funding?' · '+e(Accounts.label(r.funding)):'')+(neutral||r.kind==='refund'?' · '+names[r.kind]:'')+(r.via==='quick'?' · 快捷记账':r.via==='list'?' ':r.via==='inbox'?' · 核对':'')+'</small></span><span class="amt '+(pos?'pos':neutral?'muted':'')+'">'+(masked||neutral?'':pos?'+':'-')+cash(r.cents)+'</span>','entry',idx)
 }
 function viewRows(period=''){
   return book.rows.filter(r=>(!period||r.date.startsWith(period))&&(!source||r.source===source)&&
-    (screen==='stats'||(!fund||(r.funding||unknown)===fund)&&(!cat||r.category===cat)&&(!kind||r.kind===kind)&&
+    (screen==='stats'||(!fund||(r.funding||unknown)===fund||Accounts.key(r.funding)===fund)&&(!cat||r.category===cat)&&(!kind||r.kind===kind)&&
     (!query||[r.merchant,r.note,r.category,r.source,r.date,r.funding||unknown,masked?'':(r.cents/100).toFixed(2)].join(' ').toLowerCase().includes(query.toLowerCase()))))
 }
 function home(){
@@ -3052,15 +3804,16 @@ function home(){
   const active=!isStats&&(cat||kind||query||fund)
   let html=head(isStats?'统计':'合账')+hero(rows,!!active)
   if(!demo&&pending.length)html+=inboxCard()
-  if(noData)return html+welcome()
+  if(noData)return html+(isStats||book.balances?.length?walletStrip():'')+welcome()
 
-  html+='<div class="filters"><h2 class="grow">'+(isStats?'支付平台':'明细')+'</h2>'+['',...sourceList].map((s,i)=>btn('src',(s||'全部'),'chip '+(source===s?'on':''),s)).join('')+
+  html+='<div class="filters"><h2 class="grow">'+(isStats?'支付平台':'明细')+'</h2>'+['',...sourceList.filter(s=>s!=='银行'||source===s||book.rows.some(r=>r.source===s))].map((s,i)=>btn('src',(s||'全部'),'chip '+(source===s?'on':''),s)).join('')+
     (isStats?'':ibtn('filter','SlidersHorizontal','筛选',active?'active':''))+'</div>'
 
   if(!demo&&!isStats){
     const old=book.rows.findIndex(r=>r.date.startsWith(month)&&oldMerchantError(r))
     if(old>=0)html+=btn('detail','有一笔旧记录的商户可能识别有误，点此核对 '+icon('ChevronRight'),'banner warn full',old)
   }
+  if(isStats)html+=walletStrip()
   if(isStats&&rows.length)return html+stats(rows)
   if(active)html+=btn('clear',e([query,cat,names[kind],fund].filter(Boolean).join(' · '))+' ×','tag break')
   if(!rows.length)return html+emptyMonth()
@@ -3071,7 +3824,7 @@ function home(){
   let used=0
   for(const [d,rs] of Object.entries(daily)){
     const dt=new Date(d+'T12:00:00'), t=totals(rs)
-    html+='<div class="dhead"><b>'+Number(d.slice(5,7))+'月'+dt.getDate()+'日  周'+'日一二三四五六'[dt.getDay()]+'</b><span>'+(t.refund?'净支出 ':'支出 ')+cash(t.net)+'</span></div>'
+    html+='<div class="dhead"><b>'+Number(d.slice(5,7))+'月'+dt.getDate()+'日  周'+'日一二三四五六'[dt.getDay()]+'</b><span>'+(t.income?'收入 '+cash(t.income)+(t.net?'　':''):'')+(!t.income||t.net?(t.refund?'净支出 ':'支出 ')+cash(t.net):'')+'</span></div>'
     html+='<div class="group">'+rs.slice(0,limit-used).map(r=>entry(r,idx.get(r))).join('')+'</div>'
     used+=rs.length;if(used>=limit)break
   }
@@ -3082,11 +3835,11 @@ function stats(rows){
   let html='<div class="section"><h2>收支汇总</h2>'+line('支出原额',cash(t.expense))+line('已退回',cash(t.refund))+line('收入',cash(t.income))+line('不计收支',cash(sum(rows,'neutral')))+
   '<p class="bodycopy" style="margin-top:12px">净支出已扣除独立退款。</p></div>'
   const list=categories.map(c=>[c,sum(rows.filter(r=>r.category===c),'expense')]).filter(x=>x[1]).sort((a,b)=>b[1]-a[1])
-  return fundingView(rows)+html+'<div class="section"><h2>支出分类</h2><p class="muted">按退款前金额统计</p>'+list.map(([c,n])=>btn('rank','<span class="row"><span>'+c+'</span><b>'+cash(n)+'</b></span><div class="bar"><i style="width:'+(masked?0:100*n/t.expense)+'%"></i></div>','rank',c)).join('')+(list.length?'':'<p class="empty">该月暂无支出</p>')+'</div>'
+  return fundingView(rows,'income')+fundingView(rows)+html+'<div class="section"><h2>支出分类</h2><p class="muted">按退款前金额统计</p>'+list.map(([c,n])=>btn('rank','<span class="row"><span>'+c+'</span><b>'+cash(n)+'</b></span><div class="bar"><i style="width:'+(masked?0:100*n/t.expense)+'%"></i></div>','rank',c)).join('')+(list.length?'':'<p class="empty">该月暂无支出</p>')+'</div>'
 }
 function importView(){
   const history=book.history.slice(0,20).map(h=>'<div class="hist"><div class="grow"><b>'+e(h.source)+'</b><small>'+e(h.date)+'</small></div><span>'+h.n+' 笔</span>'+btn('undo','撤销','link',h.id)+'</div>').join('')
-  return head('导入')+'<div class="tools">'+tool('photos','album','相册截图','可多选')+tool('pick','FileDown','账单文件','微信 XLSX · 支付宝 CSV')+'</div>'+
+  return head('导入')+'<div class="tools">'+tool('photos','album','相册截图','收支与余额 · 可多选')+tool('pick','FileDown','账单文件','微信 XLSX · 支付宝 CSV')+'</div>'+
     (!demo&&pending.length?inboxCard():'')+(history?'<section class="section"><h2>导入记录</h2>'+history+'</section>':'')
 }
 function tool(action,k,title,sub){
@@ -3202,7 +3955,7 @@ function quickSetup(){
     '<label id="qlabel" '+(enabled?'':'hidden')+'>单笔上限（元）<input id="qlimit" inputmode="decimal" maxlength="8" value="'+(enabled?book.quickLimit/100:50)+'"></label>':
     '<p class="banner">'+(demo?'正在演示，请先退出演示。':'这是电脑预览。')+' 在 iPhone 合账里打开此页，可以设置直接入账的金额上限。</p>'
   sheet('操作按钮记账',controls+
-    '<p class="subhint">在支付完成页长按操作按钮。已设上限也适用于操作按钮识别的账单，超额将待核对。</p>'+
+    '<p class="subhint">在收付款或余额页长按操作按钮。单笔上限适用于收支，超额需核对。</p>'+
     '<div id="qwarn"></div>'+btn(allowed?'savequick':'close',allowed?'保存设置':'知道了','primary full'))
   if(allowed)by('qenable').onchange=()=>by('qlabel').hidden=!by('qenable').checked
 }
@@ -3369,25 +4122,25 @@ const unknown='未标明'
 function fundingField(id,value='',filter=false){
   const used=book.rows.map(r=>r.funding||unknown)
   const preferred=['农业银行储蓄卡','工商银行储蓄卡','农业银行信用卡','工商银行信用卡','零钱','余额','零钱通','余额宝','花呗','银行卡','信用卡','储蓄卡','农业银行','工商银行']
-  const items=filter?[...new Set(used)]:[...new Set([...preferred,...used.filter(x=>x!==unknown),...Ledger.fundings.filter(x=>!Ledger.bankOf(x)),value].filter(Boolean))]
-  const choices=[['',filter?'全部方式':unknown],...same(items)]
-  return '<label>付款方式<select id="'+id+'">'+opts(choices,value||'')+'</select></label>'
+  const items=filter?[...new Set([...used,...used.map(Accounts.key)])]:[...new Set([...preferred,...used.filter(x=>x!==unknown),...Ledger.fundings,value].filter(Boolean))]
+  const choices=[['',filter?'全部方式':unknown],...items.map(v=>[v,Accounts.label(v)])]
+  return '<label>扣款或到账账户<select id="'+id+'">'+opts(choices,value||'')+'</select></label>'
 }
-function fundingView(rows){
-  const total=sum(rows,'expense')
+function fundingView(rows,type='expense'){
+  const incoming=type==='income',total=sum(rows,type)
   if(!total)return ''
   const colors=['var(--signal)','#62b59e','#7e9bb1','#a69fae','#c8ab89','#9fbaa2','#abbbbb']
   const groups=new Map()
-  for(const r of rows)if(r.kind==='expense'){
-    const key=r.funding||unknown
+  for(const r of rows)if(r.kind===type){
+    const key=Accounts.key(r.funding)||unknown
     const t=groups.get(key)||{key,n:0,amount:0}
     t.n++;t.amount+=r.cents;groups.set(key,t)
   }
   const list=[...groups.values()].sort((a,b)=>b.amount-a.amount).map((a,i)=>({...a,color:a.key===unknown?'#9697a7':colors[i%colors.length]}))
   const graph=masked?'':'<div class="fundbar" aria-hidden="true">'+list.map(r=>'<i style="background:'+r.color+';width:'+r.amount/total*100+'%"></i>').join('')+'</div>'
-  return '<section class="section fundview"><div class="row"><h2 class="grow">钱从哪里扣</h2><small>退款前支出</small></div>'+graph+
-    list.map(r=>btn('fund','<i class="dot" style="background:'+r.color+'"></i><span class="grow">'+e(r.key)+' <small>'+r.n+' 笔</small></span><b>'+cash(r.amount)+'</b>'+icon('ChevronRight'),'menuitem funding',r.key)).join('')+
-    (groups.has(unknown)?'<p class="subhint">账单没写明的付款方式可点进明细补充。</p>':'')+'</section>'
+  return '<section class="section fundview"><div class="row"><h2 class="grow">'+(incoming?'收入到账':'钱从哪里扣')+'</h2><small>'+(incoming?'合计 ':'退款前 ')+cash(total)+'</small></div>'+graph+
+    list.map(r=>btn(incoming?'incomeFund':'fund','<i class="dot" style="background:'+r.color+'"></i><span class="grow">'+e(Accounts.label(r.key))+' <small>'+r.n+' 笔</small></span><b>'+cash(r.amount)+'</b>'+icon('ChevronRight'),'menuitem funding',r.key)).join('')+
+    (groups.has(unknown)?'<p class="subhint">未标明的账户可点进明细补充。</p>':'')+'</section>'
 }
 async function parsePhoneFile(f){
   const bytes=Uint8Array.from(atob(f.body),c=>c.charCodeAt(0))
@@ -3409,7 +4162,7 @@ function inboxBox(){
     const info=lines.get(d)
     const t=d.type==='list'?'list':info.state
     const meta= t==='list'?d.rows.length+' 笔 · 整屏核对':(d.source||'平台待确认')+' · '+String(d.date||'').slice(5,16)+(d.funding?' · '+d.funding:'')
-    const title=t==='list'?(d.source||'账单')+'列表':d.merchant||'待核对'
+    const title=t==='list'?(d.incomeCards?(d.source||'')+'收入':(d.source||'账单')+'列表'):d.merchant||'待核对'
     const toggle=t==='ready'?'<input type="checkbox" class="pickdraft" value="'+i+'" aria-label="选择第 '+(i+1)+' 笔" checked>':''
     const badge=t==='possible'?'可能重复':t==='exact'?'已在账本':t==='check'?'单独核对':''
     const main='<span class="grow"><b>'+e(title)+'</b><small>'+e(meta)+'</small></span>'+(d.cents?'<b>'+cash(d.cents)+'</b>':'')+icon('ChevronRight')
@@ -3463,6 +4216,148 @@ async function commitInbox(){
 }
 
 ;
+// 账户余额独立于所选月份。未录入与真实零余额分别展示。
+function walletStrip(){
+  const {list,sum}=Accounts.report(book)
+  return btn('accounts',icon('Wallet')+'<span class="grow">当前余额估算</span><b>'+(list.length?cash(sum):'录入余额')+'</b>'+icon('ChevronRight'),'menuitem walletStrip')
+}
+function openAccounts(){
+  const {list,sum,uncertain,unknown}=Accounts.report(book)
+  const balances=new Map(list.map(b=>[b.funding,b]))
+  const keys=[...new Set([...Accounts.common,...balances.keys()])]
+  const items=keys.map((f,i)=>{
+    const r=balances.get(f)
+    const note=r?(r.timePrecision==='estimated'?'约 ':'')+r.date.slice(r.date.startsWith(today().slice(0,4))?5:0,16)+(r.uncertain?' · 时间重叠':''):''
+    return btn('editBalance','<i class="accountDot color'+i+'"></i><span class="grow">'+e(Accounts.label(f))+
+      (note?'<small>'+e(note)+'</small>':'')+'</span>'+(r?'<b>'+cash(r.value)+'</b>':'<span class="muted">未录入</span>')+icon('ChevronRight'),'menuitem accountItem',f)
+  }).join('')
+  sheet('我的账户','<div class="walletTotal"><small>已录 '+list.length+' 个账户 · 当前估算合计</small><strong>'+
+    (list.length?cash(sum):'—')+'</strong></div>'+items+
+    (list.length<Accounts.all.length?btn('editBalance',icon('Plus')+' 其他账户','link otherAccount'):'')+
+    (list.length?'<p class="subhint">从各账户余额时间起，按已记收支与退款估算。与所选月份无关。</p>':'')+
+    (unknown||uncertain?'<p class="banner warn">'+[unknown?unknown+' 笔账户未明确':'',uncertain?uncertain+' 笔与余额时间重叠':''].filter(Boolean).join('，')+'，未调整余额。</p>':'')+
+    (demo?'':btn('photos','从相册更新余额','primary full')))
+}
+function balanceAmount(id,cents){
+  return '<input id="'+id+'" aria-label="余额（元）" type="text" inputmode="decimal" maxlength="13" placeholder="0.00" value="'+(cents==null?'':(cents/100).toFixed(2))+'">'
+}
+function balanceDate(id,date){
+  return '<input id="'+id+'" aria-label="余额时间" type="datetime-local" step="1" value="'+e(date.replace(' ','T'))+'">'
+}
+function balanceInput(amountId,dateId){
+  const raw=by(amountId).value.trim()
+  const date=by(dateId).value.replace('T',' ').replace(/^(.+ \d\d:\d\d)$/,'$1:00')
+  if(!/^\d{1,10}(\.\d{1,2})?$/.test(raw)||!BookSchema.validDate(date)||date>Accounts.stamp(new Date()))return null
+  return {date,cents:Math.round(+raw*100)}
+}
+function editBalance(f){
+  if(masked)return sheet('金额已隐藏','<p class="bodycopy">请先在首页显示金额，再校准余额。</p>'+btn('accounts','返回','secondary full'))
+  const list=Accounts.report(book).list
+  const r=list.find(x=>x.funding===f)
+  const more=Accounts.all.filter(k=>!list.some(x=>x.funding===k))
+  const details=r?line('余额之后收入',cash(r.income))+line('支出',cash(r.expense))+line('退款',cash(r.refund))+line('当前估算',cash(r.value)):''
+  sheet(f?Accounts.label(f):'添加账户',(f?'':'<label>账户<select id="balanceName">'+opts(more.map(k=>[k,Accounts.label(k)]),more[0])+'</select></label>')+
+    details+'<label>校准余额（元）'+balanceAmount('balanceAmount',r?.cents)+'</label>'+
+    '<label>余额时间'+balanceDate('balanceDate',r?.date||Accounts.stamp(new Date()))+'</label>'+
+    (r?btn('stampNow','改用现在的时间'):'')+
+    '<p class="subhint">更新余额不会新增收入或支出。</p><p class="attention" id="balanceWarning" role="alert"></p>'+
+    '<div class="actions">'+btn('accounts','返回','secondary')+btn('setBalance','保存余额','primary',f)+'</div>'+
+    (r?.previous?btn('restoreBalance','恢复上次余额 '+cash(r.previous.cents),'link full',f):'')+
+    (r?btn('forgetBalance','移除余额','link full danger',f):''))
+}
+async function updateAccounts(next){
+  if(saving)return
+  saving=true
+  try{
+    if(!demo)await write(next)
+    book=next
+    render()
+    if(panel.open)openAccounts()
+  }finally{saving=false}
+}
+function setBalance(f){
+  const funding=f||by('balanceName').value
+  const input=balanceInput('balanceAmount','balanceDate')
+  if(!input){by('balanceWarning').textContent='请检查余额和时间，不能选择未来时间。';return}
+  const result=Accounts.apply(book,[{funding,...input,timePrecision:'second'}],new Date(),true)
+  return updateAccounts(result.book)
+}
+function revertBalance(f,undo){
+  const next=book.balances.flatMap(r=>r.funding!==f?[r]:undo&&r.previous?[r.previous]:[])
+  return updateAccounts({...book,balances:next})
+}
+// 相册可混选余额和流水，保留各张候选供更正时间，同账户最多选一张。
+async function showBalanceReview(s){
+  const groups=new Set(),old=new Map((book.balances||[]).map(b=>[b.funding,b]))
+  const rows=[]
+  s.balances.sort((a,b)=>b.date.localeCompare(a.date))
+  for(const b of s.balances){
+    const latest=old.get(b.funding)
+    if(latest&&(b.date<latest.date||b.date===latest.date&&b.cents===latest.cents||
+      b.photoKey&&[latest.photoKey,latest.previous?.photoKey].includes(b.photoKey)))continue
+    if(b.funding&&rows.some(t=>t.funding===b.funding&&t.date===b.date&&t.cents===b.cents))continue
+    b.checked=!!b.funding&&!groups.has(b.funding)&&b.date!==latest?.date
+    groups.add(b.funding)
+    rows.push(b)
+  }
+  s.balanceSkipped=s.balances.length-rows.length
+  s.balances=rows
+  if(!rows.length)return commitBalances(true)
+  const contents=rows.map((b,i)=>'<div class="balanceRow"><label class="balancePick"><input class="balanceCheck" type="checkbox" value="'+i+'" '+(b.checked?'checked':'')+'>'+
+    '图 '+(b.pic+1)+'<small>'+(b.timePrecision==='estimated'?'时间待核':'已读到时间')+'</small></label>'+
+    balanceAmount('ba'+i,b.cents)+'<select class="chooseBalance" aria-label="第 '+(b.pic+1)+' 张的账户">'+opts([['','请选择账户'],...Accounts.all.map(f=>[f,Accounts.label(f)])],b.funding)+'</select>'+balanceDate('bd'+i,b.date)+'</div>').join('')
+  sheet('核对余额','<p class="subhint">每个账户选一张。请核对截图时间，余额不计入收入。</p>'+contents+
+    '<div class="checkbottom"><div id="balanceSum" role="status"></div>'+btn('confirmBalances','更新余额','primary full')+
+    btn('skipBalances',s.rows.length?'跳过余额，继续导入收支':'取消','link full')+'</div>')
+  const checks=[...panel.querySelectorAll('.balanceCheck')]
+  function refresh(){
+    let n=0,total=0,bad=false
+    checks.forEach((box,i)=>{
+      if(!box.checked)return
+      const x=balanceInput('ba'+i,'bd'+i)
+      if(!x||!rows[i].funding||old.get(rows[i].funding)?.date>=x.date)bad=true
+      else{total+=x.cents;n++}
+    })
+    by('balanceSum').textContent=bad?'请选择账户并检查金额，时间须晚于已录余额':n?'已选 '+n+' 个账户 · '+cash(total):'请选择余额'
+    panel.querySelector('[data-act="confirmBalances"]').disabled=bad||!n
+  }
+  checks.forEach((box,i)=>box.onchange=()=>{
+    if(box.checked)checks.forEach((x,j)=>{if(j!==i&&rows[i].funding===rows[j].funding)x.checked=false})
+    refresh()
+  })
+  panel.querySelectorAll('.chooseBalance').forEach((x,i)=>x.onchange=()=>{
+    rows[i].funding=x.value
+    checks[i].checked=!!x.value
+    checks[i].onchange()
+  })
+  panel.querySelectorAll('.balanceRow input:not([type="checkbox"])').forEach(x=>x.oninput=refresh)
+  refresh()
+}
+async function commitBalances(skip){
+  const s=albumSession
+  if(!s||!visibleAlbum(s)||demo||saving)return
+  if(skip&&!s.rows.length&&s.balances.length)return panel.close()
+  const items=[]
+  if(!skip)s.balances.forEach((b,i)=>{
+    if(!by('ba'+i).closest('.balanceRow').querySelector('input').checked)return
+    const x=balanceInput('ba'+i,'bd'+i)
+    if(!x)throw Error('余额或时间无效。')
+    items.push({...b,...x,timePrecision:b.date===x.date?b.timePrecision:'second'})
+  })
+  const result=Accounts.apply(book,items)
+  if(result.updates.length){
+    saving=true
+    try{await write(result.book);book=result.book;render()}finally{saving=false}
+    if(!visibleAlbum(s))return
+  }
+  const count=s.balanceSkipped+result.skipped+result.duplicate
+  s.balanceInfo=[result.updates.length?'更新 '+result.updates.length+' 个账户 · 估算合计 '+cash(Accounts.report(book).sum):'未更新余额',
+    count?'已跳过 '+count+' 条较早、重复或时间冲突的余额':''].filter(Boolean).join('，')
+  if(s.rows.length)return routePhotos(s)
+  donePhotos(s)
+}
+
+;
 // 本次选择只保留在内存，账本仅写入结构化字段。
 let albumSession, previewURL
 const visibleAlbum=s=>s===albumSession&&panel.open
@@ -3479,7 +4374,8 @@ by('album').onchange=ev=>{
   const files=Array.from(ev.target.files)
   ev.target.value=''
   if(!files.length||demo)return
-  albumSession={files,rows:[],bad:[],skipped:0}
+  if(masked)return error(Error('请先显示金额，再核对截图。'))
+  albumSession={files,rows:[],bad:[],skipped:0,balances:[]}
   prepareEngine('cache').catch(error)
 }
 by('modelFile').onchange=ev=>{
@@ -3533,18 +4429,25 @@ async function prepareEngine(mode,file){
         const meta=[],file=s.files[i]
         const base=new Date(file.lastModified||now)
         if(!Number.isFinite(+base)||base.getFullYear()<2000||+base>+now)base.setTime(+now)
-        const result=PhotoBatch.parse(text,base,meta)
-        s.skipped+=result.skipped
         // 只存指纹和序号。相对日期已被手工修正时也不会再问一次。
         const key=file.size<=20*1024*1024?sha256(new Uint8Array(await file.arrayBuffer())):''
+        const snap=Balances.parse(text,base,true)
+        if(snap){
+          s.skipped+=snap.skipped||0
+          snap.items.forEach((b,j)=>s.balances.push({...b,funding:Accounts.cashKey(b.funding),pic:i,photoKey:key?key+'-'+j:''}))
+          continue
+        }
+        const result=PhotoBatch.parse(text,base,meta)
+        s.skipped+=result.skipped
         result.rows.forEach((row,j)=>s.rows.push({...row,...meta[j],pic:i,
           photoKey:key?key+'-'+j:'',baseDate:[base.getFullYear(),two(base.getMonth()+1),two(base.getDate())].join('-')}))
       }catch{s.bad.push(i+1)}
       progress(i+1,s.files.length)
     }
     if(stopped())return
+    if(s.balances.length)return await showBalanceReview(s)
     if(!s.rows.length){
-      sheet('没有识别出账单','<p class="bodycopy">请换用清晰的微信或支付宝账单截图。没有写入记录。</p>'+btn('photoRetry','重新选图','primary full'))
+      sheet('没有识别出账单','<p class="bodycopy">请选带有明确账户和金额的收支或余额截图。没有写入记录。</p>'+btn('photoRetry','重新选图','primary full'))
       s.files=[]
       return
     }
@@ -3561,7 +4464,8 @@ function allPending(group){
   showPhotos()
 }
 function feedback(s){
-  return [s.added?'已入账 '+s.added+' 笔 · '+cash(s.sum):'',
+  return [s.balanceInfo,s.added?'已入账 '+s.added+' 笔'+(s.sum?' · 支出 '+cash(s.sum):'')+(s.income?' · 收入 '+cash(s.income):''):'',
+    ...(s.flow||[]),
     s.duplicates?'已跳过 '+s.duplicates+' 笔重复':'',
     s.bad.length?'第 '+s.bad.join('、')+' 张未识别':'',
     s.skipped?s.skipped+' 行不完整':''].filter(Boolean)
@@ -3594,7 +4498,8 @@ async function routePhotos(s){
       book=next
       pending=Intake.outstanding(book,allDrafts)
       month=months(auto)[0];reset()
-      s.added=auto.length;s.sum=totals(auto).net
+      s.added=auto.length;s.sum=totals(auto).net;s.income=totals(auto).income
+      s.flow=Accounts.summary(auto).map(g=>[Accounts.label(g.funding),g.income?'收入 '+cash(g.income):'',g.expense?'支出 '+cash(g.expense):''].filter(Boolean).join(' · '))
       render()
     }finally{saving=false}
     if(!visibleAlbum(s))return
@@ -3654,7 +4559,7 @@ function showPhotos(scroll=0){
   const status={incomplete:'待补充',possible:'疑似重复',conflict:'订单信息冲突',ok:''}
   const list=rows.map((r,i)=>{
     const locked=r.state==='conflict'||r.state==='incomplete'
-    const meta=[s.drafts?'草稿 '+(r.pic+1):'图 '+(r.pic+1),r.source,r.funding,r.kind!=='expense'?names[r.kind]:''].filter(Boolean)
+    const meta=[s.drafts?'草稿 '+(r.pic+1):'图 '+(r.pic+1),r.source,Accounts.label(r.funding),r.kind!=='expense'?names[r.kind]:''].filter(Boolean)
     const date=r.date.slice(0,10)+(r.date.endsWith(' 00:00:00')?'':r.date.slice(10,16))+(r.needsDate?' · 待核日期':'')
     return '<div class="photoRow"><input type="checkbox" class="photoPick" value="'+i+'" aria-label="选择第 '+(i+1)+' 笔" '+(locked?'disabled':'')+(r.checked?' checked':'')+'>'+
       btn('editphoto','<span class="row"><b class="grow">'+e(r.merchant||'补充商户')+'</b><strong>'+(r.kind==='expense'?'−':r.kind==='neutral'?'':'+')+cash(r.cents)+'</strong></span>'+
@@ -3776,7 +4681,8 @@ async function savePhotos(){
     pending=pending.filter(d=>!done.includes(d.uid))
   }
   month=months(added)[0];reset()
-  try{await save(next,'已导入 '+added.length+' 笔，可撤销','list',true)}
+  const income=sum(added,'income')
+  try{await save(next,'已导入 '+added.length+' 笔'+(income?' · 收入 '+cash(income):'')+'，可撤销','list',true)}
   catch(err){pending=old;throw err}
 }
 
@@ -3796,8 +4702,8 @@ async function saveDraft(force){
   if(d.length===16)d+=':00'
   const bad=t=>by('dwarning').innerHTML='<p class="banner warn">'+t+'</p>'
   if(!sourceList.includes(s)||!m||!/^\d{1,10}(\.\d{1,2})?$/.test(v)||!Number(v)||d.length!==19)return bad('请选择平台，填写有效的时间、金额和商户。')
-  const r={id:'single:'+uid(),merchant:m,funding:by('dfund').value,cents:Math.round(Number(v)*100),category:by('dcat').value||(k==='expense'?BookSchema.category(book,m):classify(m)),source:s,date:d,kind:k,note:rawDraft.cents?'单笔详情':'手动添加'}
-  if(rawDraft.order&&k!=='refund'&&(!rawDraft.source||s===rawDraft.source))r.id=(s==='微信'?'wx':'ali')+':t:'+encodeURIComponent(rawDraft.order)
+  const r={id:'single:'+uid(),merchant:m,funding:by('dfund').value,cents:Math.round(Number(v)*100),category:by('dcat').value||(k==='income'?'收入':k==='expense'?BookSchema.category(book,m):classify(m)),source:s,date:d,kind:k,note:rawDraft.cents?'单笔详情':'手动添加'}
+  if(rawDraft.order&&k!=='refund'&&(!rawDraft.source||s===rawDraft.source))r.id=(s==='微信'?'wx':s==='银行'?'bank':'ali')+':t:'+encodeURIComponent(rawDraft.order)
   if(book.rows.some(t=>t.id===r.id))return bad('相同订单号已在账本中，无需再记。')
   const existing=Capture.index(book.rows).find(r)
   if(!force&&existing){
@@ -3857,7 +4763,7 @@ async function commit(){
   staged=null
 }
 function options(){
-  const smart=demo?'':'<label class="switchline"><span><b>智能入账</b><small>有明确交易时间的消费只核对疑点</small></span><input type="checkbox" role="switch" id="smartCapture" '+(book.smartCapture===false?'':'checked')+'></label>'
+  const smart=demo?'':'<label class="switchline"><span><b>智能入账</b><small>明确的收支自动记，余额单独更新</small></span><input type="checkbox" role="switch" id="smartCapture" '+(book.smartCapture===false?'':'checked')+'></label>'
   sheet('设置',smart+menu('quick','Phone','操作按钮记账')+
     (demo?menu('exit','LogOut','退出演示'):menu('backup','Download','导出备份')+menu('recover','FileUp','恢复备份')+menu('csv','Table2','导出 CSV')+menu('demo','List','演示账本')))
   if(!demo)by('smartCapture').onchange=ev=>{
@@ -3867,7 +4773,7 @@ function options(){
 }
 function exportCSV(){
   const quote=v=>{let s=String(v);if(/^\s*[=+@-]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"'}
-  const lines=[['日期','来源','商户','分类','类型','金额（元）','备注','付款方式'],...book.rows.slice().sort(byDate).map(r=>[r.date,r.source,r.merchant,r.category,names[r.kind],(r.cents/100).toFixed(2),r.note,r.funding||''])]
+  const lines=[['日期','来源','商户','分类','类型','金额（元）','备注','付款方式或到账账户'],...book.rows.slice().sort(byDate).map(r=>[r.date,r.source,r.merchant,r.category,names[r.kind],(r.cents/100).toFixed(2),r.note,r.funding||''])]
   return download('合账明细-'+today()+'.csv','\ufeff'+lines.map(row=>row.map(quote).join(',')).join('\r\n'))
 }
 let restoring
@@ -3875,7 +4781,7 @@ async function restore(file){
   if(!file)return
   if(file.size>50*1024*1024)throw Error('备份文件超过 50 MB。')
   try{restoring=validate(JSON.parse(await file.text()))}catch{throw Error('请使用合账导出的完整 JSON 备份。')}
-  sheet('确认恢复','<p class="bodycopy">备份内有 '+restoring.rows.length+' 笔，恢复后会替换当前 '+book.rows.length+' 笔记录。请确保已备份。</p><div class="actions">'+btn('close','取消','secondary')+btn('restoreOK','替换账本','primary')+'</div>')
+  sheet('确认恢复','<p class="bodycopy">备份内有 '+restoring.rows.length+' 笔和 '+(restoring.balances||[]).length+' 个账户余额，恢复后会替换当前 '+book.rows.length+' 笔记录和全部余额。请确保已备份。</p><div class="actions">'+btn('close','取消','secondary')+btn('restoreOK','替换账本','primary')+'</div>')
 }
 // 操作按钮可能在界面已经打开时写入本地文件。只在可见且没有编辑中的表单时接收刷新。
 let refreshing=false,deferredRefresh=false
@@ -3911,6 +4817,13 @@ async function act(a,v){
       if(a==='list'&&repeat){window.scrollTo(0,0);await checkBook(true)}
       return
     }
+    case 'accounts':return openAccounts()
+    case 'editBalance':return editBalance(v)
+    case 'stampNow':by('balanceDate').value=Accounts.stamp(new Date()).replace(' ','T');return
+    case 'setBalance':return setBalance(v)
+    case 'forgetBalance':return sheet('移除'+Accounts.label(v)+'余额？','<p class="bodycopy">保留所有收支和退款记录。</p><div class="actions">'+btn('accounts','取消','secondary')+btn('removeBalance','移除','secondary danger',v)+'</div>')
+    case 'removeBalance':case 'restoreBalance':return revertBalance(v,a==='restoreBalance')
+    case 'confirmBalances':case 'skipBalances':return commitBalances(a==='skipBalances')
     case 'close':return panel.close()
     case 'mask':masked=!masked;return render()
     case 'month':return pickMonth()
@@ -3922,7 +4835,7 @@ async function act(a,v){
     case 'next':limit+=100;return render()
     case 'search':case 'filter':return filterBox(a==='search')
     case 'apply':query=by('needle').value.trim();cat=by('cats').value;fund=by('filterfund').value;kind=by('types').value;limit=70;return go('list')
-    case 'fund':fund=v;cat=query='';kind='expense';limit=70;return go('list')
+    case 'incomeFund':case 'fund':fund=v;cat=query='';kind=a==='incomeFund'?'income':'expense';limit=70;return go('list')
     case 'rank':fund='';cat=v;query='';kind='expense';limit=70;return go('list')
     case 'clear':reset();return go(screen==='stats'?'stats':'list')
     case 'more':return options()
@@ -3952,7 +4865,7 @@ async function act(a,v){
     case 'addlist':return addList()
     case 'submit':case 'force':return saveDraft(a==='force')
     case 'inbox':return inboxBox()
-    case 'openpending':return (pending[+v].aliCards||pending[+v].smartList)?allPending([pending[+v]]):pending[+v].type==='list'?review(pending[+v]):draft(pending[+v],pending[+v].uid)
+    case 'openpending':return (pending[+v].bankCards||pending[+v].incomeCards||pending[+v].aliCards||pending[+v].smartList)?allPending([pending[+v]]):pending[+v].type==='list'?review(pending[+v]):draft(pending[+v],pending[+v].uid)
     case 'ignore':{const next={...book,seen:[...(book.seen||[]),v]};if(!demo)await write(next);book=next;pending=pending.filter(d=>d.uid!==v);return go('list')}
     case 'update':case 'updateAgain':{
       const old=book.rows[+v]

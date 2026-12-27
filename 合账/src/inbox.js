@@ -13,7 +13,7 @@
     const source = text(d.source), date = text(d.date), kind = text(d.kind)
     const cents = Number.isSafeInteger(d.cents) && d.cents > 0 ? d.cents : 0
     const merchant = text(d.merchant)
-    const prefix = source === '微信' ? 'wx:t:' : source === '支付宝' ? 'ali:t:' : ''
+    const prefix = source === '微信' ? 'wx:t:' : source === '支付宝' ? 'ali:t:' : source === '银行' ? 'bank:t:' : ''
     const order = text(d.order)
     const hasOrder = prefix && kind !== 'refund' && /^[A-Za-z0-9_-]{1,64}$/.test(order)
     const row = {
@@ -28,7 +28,7 @@
   }
 
   function canCompare(r) {
-    return ['微信', '支付宝'].includes(r.source) && Number.isSafeInteger(r.cents) && r.cents > 0 &&
+    return ['微信', '支付宝', '银行'].includes(r.source) && Number.isSafeInteger(r.cents) && r.cents > 0 &&
       ['income', 'expense', 'refund', 'neutral'].includes(r.kind) &&
       typeof r.date === 'string' && /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(r.date) && BookSchema.validDate(r.date)
   }

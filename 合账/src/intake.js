@@ -9,6 +9,8 @@
     if(r.needsDate)return '需要确认日期'
     if(!readyTime(r))return '交易时间不完整'
     if(r.date.slice(0,10)>day(now))return '日期晚于今天'
+    if(r.kind==='income'&&r.date>Accounts.stamp(now))return '请核对收入时间'
+    if(r.kind==='income')return r.confident&&Accounts.cashKey(r.funding)?'':'请核对收入和到账账户'
     if(!r.confident||r.kind!=='expense'||/退款|转账|还款|代付|冲正|充值|提现|红包|理财/.test(r.merchant))return '请确认交易类型和金额'
     return ''
   }
@@ -53,6 +55,8 @@
     return BookSchema.validate({...book,rows:book.rows.concat(added),history:[history,...book.history]})
   }
   function shortcut(book,text,now=new Date()){
+    const balances=Accounts.live(book,Capture.fromApp(text),now)
+    if(balances)return balances
     const {draft}=Capture.recognize(text,now)
     const list=draft.type==='list'
     const raw=String(text).normalize('NFKC')
@@ -83,7 +87,7 @@
       held.uid='draft-'+uid()
     }
     return {status:'batch',book:next,draft:held,n:rows.length,added:save.length,
-      sum:save.reduce((n,r)=>n+r.cents,0),duplicate,pending:review.length,skipped:draft.skipped||0}
+      sum:save.reduce((n,r)=>n+r.cents,0),groups:Accounts.summary(save),duplicate,pending:review.length,skipped:draft.skipped||0}
   }
   // 仅对展示层过滤。撤销整批入账后，原先被遮盖的草稿还能恢复。
   function outstanding(book,drafts){

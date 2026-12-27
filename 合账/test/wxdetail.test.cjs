@@ -1,6 +1,6 @@
 const {test}=require('node:test')
 const assert=require('node:assert/strict')
-for(const f of ['ledger','schema','receipt','billlist','quick','wxdetail','wxcards','alicards','matching','capture'])require('../src/'+f+'.js')
+for(const f of ['ledger','schema','receipt','billlist','quick','wxdetail','wxcards','alicards','accounts','balances','income','bankspend','matching','capture'])require('../src/'+f+'.js')
 const now=new Date(2026,2,8,13,20,0),book={...BookSchema.fresh(),quickLimit:5000}
 const order='4200000000202603080000000001'
 const barcode='3200000000000000000000000000'

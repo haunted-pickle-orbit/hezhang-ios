@@ -8,11 +8,11 @@
   }
   function one(book,d){
     const {source,kind,merchant,cents,date,order}=d
-    const id=order&&kind!=='refund'&&source?(source==='微信'?'wx':'ali')+':t:'+encodeURIComponent(order):'single:'+uid()
+    const id=order&&kind!=='refund'&&source?(source==='银行'?'bank':source==='微信'?'wx':'ali')+':t:'+encodeURIComponent(order):'single:'+uid()
     return {source,kind,merchant,cents,date,id,note:'快捷指令 · 付款页',via:'quick',...(d.funding?{funding:d.funding}:{}),
       category:BookSchema.category(book,merchant)}
   }
-  function recognize(text,now=new Date()){
+  function fromApp(text){
     let s=String(text||'').trim()
     if(!s||s.length>40000)throw Error('请提供一屏付款详情或账单列表文字。')
     // 快捷指令可以把“获取当前 App”的名称附在首行，避免付款页本身没有平台标识。
@@ -20,13 +20,22 @@
     if(app){
       const wx=/^(微信|WeChat|com\.tencent\.xin)$/i.test(app[1].trim())
       const ali=/^(支付宝|Alipay|com\.alipay\.iphoneclient)$/i.test(app[1].trim())
-      if(!wx&&!ali)throw Error('请在微信或支付宝的付款页面使用。')
-      s=(wx?'微信支付':'支付宝')+'\n'+s.slice(app[0].length)
+      const bank=Ledger.bankOf(Ledger.fundingOf(app[1].trim().replace(/掌上银行|手机银行$/,'')))||(/^(中国农业银行|农行掌银|农业银行)$/.test(app[1].trim())?'农业银行':/^(中国工商银行|工行手机银行|工商银行)$/.test(app[1].trim())?'工商银行':'')
+      if(!wx&&!ali&&!bank)throw Error('请打开微信或支付宝的账单页面，也可以使用支持的手机银行。')
+      s=(wx?'微信支付':ali?'支付宝':bank)+'\n'+s.slice(app[0].length)
     }
+    return s
+  }
+  function recognize(text,now=new Date()){
+    const s=fromApp(text)
     const compact=s.normalize('NFKC').replace(/[\s\u200b-\u200f\ufeff]/g,'')
     if(/验证码|支付密码|动态口令|银行卡号|身份证号|安全码|一次性密码|短信校验码|(?:^|\D)OTP(?:\D|$)|CVV|CVC|(?:银行卡|储蓄卡|借记卡|信用卡|卡号)[:(]*[\d-]{12,}/i.test(compact))
       throw Error('请移除敏感内容，仅截取付款页。')
     // 先按页面结构分流。单笔的交易单号与底部条码不经过列表的长号码检查。
+    const debit=BankSpend.parse(s,now)
+    if(debit)return {draft:debit,eligible:false,reason:'请核对银行支出。'}
+    const received=IncomeCapture.parse(s,now)
+    if(received)return {draft:received,eligible:false,reason:'请核对到账账户。'}
     const ali=AliCards.parse(s,now)
     if(ali)return {draft:ali,eligible:false,reason:ali.reason}
     const detail=WxDetail.capture(s,now)
@@ -39,7 +48,7 @@
     }
     if(list)return {draft:{...list,type:'list'},eligible:false,reason:'账单列表需要核对。'}
     const result=Quick.capture(s,now)
-    const funding=Ledger.fundingFromText(s)
+    const funding=Ledger.fundingFromText(s,result.draft.kind)
     if(funding)result.draft.funding=funding
     return result
   }
@@ -62,5 +71,5 @@
     if(row.cents>book.quickLimit)return hold('金额超过直接入账上限。')
     return {status:'saved',row,book:BookSchema.validate({...book,rows:book.rows.concat(row)})}
   }
-  globalThis.Capture=Object.freeze({index,recognize,decide})
+  globalThis.Capture=Object.freeze({index,recognize,decide,fromApp})
 })()

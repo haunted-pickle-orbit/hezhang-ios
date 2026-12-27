@@ -6,7 +6,7 @@
   const unclear = '金额不清楚，请核对原图。'
   const pad = n => String(n).padStart(2, '0')
   const day = d => [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join('-')
-  const sourceOf = s => ['微信', '支付宝'].includes(s) ? s : ''
+  const sourceOf = s => ['微信', '支付宝', '银行'].includes(s) ? s : ''
   const kinds = ['expense', 'income', 'refund', 'neutral']
   const labels = new RegExp(['微信支付', '支付宝', '账单详情', '支付成功', '付款成功', '交易成功', '收款成功',
     '交易单号', '交易订单号', '交易号', '交易对方', '商户名称', '商户全称', '商户单号', '收款方', '当前状态',
@@ -79,7 +79,7 @@
     let draft
     try {
       // Receipt 对无日期的即时付款默认取当前时间。相册入口只允许用日历日期占位。
-      const originalCards = AliCards.parse(s, base)
+      const originalCards = BankSpend.parse(s, now) || IncomeCapture.parse(s, now) || AliCards.parse(s, base)
       draft = originalCards || Capture.recognize(input, base).draft
     } catch (err) {
       const message = String(err.message || '')
@@ -137,6 +137,7 @@
 
   // 不保存图像、识别原文或卡号。仅带出影响是否可以免核对的证据。
   function evidence(draft, r, input) {
+    if(draft.incomeCards||draft.bankCards)return {timePrecision:r.timePrecision||'unknown',confident:!!r.confident&&!!r.funding}
     const time = (r.date || '').slice(11)
     const hasSeconds = time && input.includes(time)
     const timePrecision = r.needsDate ? 'unknown' : time === '00:00:00' && !hasSeconds ? 'day' :
@@ -153,7 +154,9 @@
     const success = /支付成功|付款成功|交易成功|已支付/.test(body)
     const evidence = card ? !!r.funding : list ? !r.unsigned :
       success && (!promo || paid && !draft.wxDetail) && (signed || paid || /(?:付款金额|支付金额)[:¥]*\d/.test(body) || /付款成功|支付成功/.test(body) && /[¥元]/.test(body))
-    return { timePrecision, confident: !!(evidence && !unsafe && r.kind === 'expense') }
+    const received = list && r.kind === 'income' && !r.unsigned && !!Accounts.cashKey(r.funding) &&
+      !/转入|转出|融资|借款|贷款|冲正|红包|赎回|提现|收益预估/.test(r.merchant)
+    return { timePrecision, confident: !!(evidence && !unsafe && (r.kind === 'expense' || received)) }
   }
 
   function materialize(row, batch, id, book) {
@@ -163,7 +166,7 @@
       throw Error('请核对平台、商户、金额和日期。')
     // 同一原单可多次退款。其他交易与对账文件沿用相同的订单标识。
     const exact = kind !== 'refund' && validOrder(order)
-    const key = exact ? (source === '微信' ? 'wx:t:' : 'ali:t:') + encodeURIComponent(order) : 'list:' + id
+    const key = exact ? (source === '微信' ? 'wx:t:' : source === '银行' ? 'bank:t:' : 'ali:t:') + encodeURIComponent(order) : 'list:' + id
     return {
       id: key, batch, via: 'list', source, merchant, kind, cents, date,
       category: kind === 'expense' ? BookSchema.category(book, merchant) : kind === 'income' ? '收入' : Ledger.classify(merchant),

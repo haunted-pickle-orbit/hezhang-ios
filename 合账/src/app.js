@@ -8,13 +8,13 @@ function today(){const d=new Date();return d.getFullYear()+'-'+two(d.getMonth()+
 const nowMonth=()=>today().slice(0,7)
 const label=m=>m.slice(0,4)+'年'+Number(m.slice(5))+'月'
 const names={expense:'支出',income:'收入',refund:'退款',neutral:'不计收支'}
-const platform=s=>s==='微信'?'微信支付':'支付宝'
+const platform=s=>s==='微信'?'微信支付':s
 const sum=(rows,k)=>rows.reduce((n,r)=>r.kind===k?n+r.cents:n,0)
 const totals=rs=>{const expense=sum(rs,'expense'),income=sum(rs,'income'),refund=sum(rs,'refund');return {expense,income,refund,net:expense-refund,balance:income+refund-expense}}
 const months=rows=>[...new Set(rows.map(r=>r.date.slice(0,7)))].sort().reverse()
 const byDate=(x,y)=>y.date.slice(0,10).localeCompare(x.date.slice(0,10))||x.date.localeCompare(y.date)
 const uid=()=>Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)
-const sourceList=['微信','支付宝']
+const sourceList=['微信','支付宝','银行']
 let book=fresh(), backup, demo=false, screen='list', month=nowMonth(), source='',query='',kind='',cat='',fund='',masked=false,limit=70
 let saving=false, timer, staged, rawDraft, pending=[], allDrafts=[], listDraft
 const money=n=>(n<0?'-':'')+'¥'+(Math.abs(n)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})
@@ -51,11 +51,11 @@ function tile(r){
 }
 function entry(r,idx){
   const pos=r.kind==='income'||r.kind==='refund',neutral=r.kind==='neutral'
-  return btn('detail',tile(r)+'<span class="grow"><b>'+e(r.merchant)+'</b><small>'+platform(r.source)+' · '+(r.note.includes('仅日期')?'仅日期':r.date.slice(11,16))+(r.funding?' · '+e(r.funding):'')+(neutral||r.kind==='refund'?' · '+names[r.kind]:'')+(r.via==='quick'?' · 快捷记账':r.via==='list'?' ':r.via==='inbox'?' · 核对':'')+'</small></span><span class="amt '+(pos?'pos':neutral?'muted':'')+'">'+(masked||neutral?'':pos?'+':'-')+cash(r.cents)+'</span>','entry',idx)
+  return btn('detail',tile(r)+'<span class="grow"><b>'+e(r.merchant)+'</b><small>'+platform(r.source)+' · '+(r.note.includes('仅日期')?'仅日期':r.date.slice(11,16))+(r.funding?' · '+e(Accounts.label(r.funding)):'')+(neutral||r.kind==='refund'?' · '+names[r.kind]:'')+(r.via==='quick'?' · 快捷记账':r.via==='list'?' ':r.via==='inbox'?' · 核对':'')+'</small></span><span class="amt '+(pos?'pos':neutral?'muted':'')+'">'+(masked||neutral?'':pos?'+':'-')+cash(r.cents)+'</span>','entry',idx)
 }
 function viewRows(period=''){
   return book.rows.filter(r=>(!period||r.date.startsWith(period))&&(!source||r.source===source)&&
-    (screen==='stats'||(!fund||(r.funding||unknown)===fund)&&(!cat||r.category===cat)&&(!kind||r.kind===kind)&&
+    (screen==='stats'||(!fund||(r.funding||unknown)===fund||Accounts.key(r.funding)===fund)&&(!cat||r.category===cat)&&(!kind||r.kind===kind)&&
     (!query||[r.merchant,r.note,r.category,r.source,r.date,r.funding||unknown,masked?'':(r.cents/100).toFixed(2)].join(' ').toLowerCase().includes(query.toLowerCase()))))
 }
 function home(){
@@ -65,15 +65,16 @@ function home(){
   const active=!isStats&&(cat||kind||query||fund)
   let html=head(isStats?'统计':'合账')+hero(rows,!!active)
   if(!demo&&pending.length)html+=inboxCard()
-  if(noData)return html+welcome()
+  if(noData)return html+(isStats||book.balances?.length?walletStrip():'')+welcome()
 
-  html+='<div class="filters"><h2 class="grow">'+(isStats?'支付平台':'明细')+'</h2>'+['',...sourceList].map((s,i)=>btn('src',(s||'全部'),'chip '+(source===s?'on':''),s)).join('')+
+  html+='<div class="filters"><h2 class="grow">'+(isStats?'支付平台':'明细')+'</h2>'+['',...sourceList.filter(s=>s!=='银行'||source===s||book.rows.some(r=>r.source===s))].map((s,i)=>btn('src',(s||'全部'),'chip '+(source===s?'on':''),s)).join('')+
     (isStats?'':ibtn('filter','SlidersHorizontal','筛选',active?'active':''))+'</div>'
 
   if(!demo&&!isStats){
     const old=book.rows.findIndex(r=>r.date.startsWith(month)&&oldMerchantError(r))
     if(old>=0)html+=btn('detail','有一笔旧记录的商户可能识别有误，点此核对 '+icon('ChevronRight'),'banner warn full',old)
   }
+  if(isStats)html+=walletStrip()
   if(isStats&&rows.length)return html+stats(rows)
   if(active)html+=btn('clear',e([query,cat,names[kind],fund].filter(Boolean).join(' · '))+' ×','tag break')
   if(!rows.length)return html+emptyMonth()
@@ -84,7 +85,7 @@ function home(){
   let used=0
   for(const [d,rs] of Object.entries(daily)){
     const dt=new Date(d+'T12:00:00'), t=totals(rs)
-    html+='<div class="dhead"><b>'+Number(d.slice(5,7))+'月'+dt.getDate()+'日  周'+'日一二三四五六'[dt.getDay()]+'</b><span>'+(t.refund?'净支出 ':'支出 ')+cash(t.net)+'</span></div>'
+    html+='<div class="dhead"><b>'+Number(d.slice(5,7))+'月'+dt.getDate()+'日  周'+'日一二三四五六'[dt.getDay()]+'</b><span>'+(t.income?'收入 '+cash(t.income)+(t.net?'　':''):'')+(!t.income||t.net?(t.refund?'净支出 ':'支出 ')+cash(t.net):'')+'</span></div>'
     html+='<div class="group">'+rs.slice(0,limit-used).map(r=>entry(r,idx.get(r))).join('')+'</div>'
     used+=rs.length;if(used>=limit)break
   }
@@ -95,11 +96,11 @@ function stats(rows){
   let html='<div class="section"><h2>收支汇总</h2>'+line('支出原额',cash(t.expense))+line('已退回',cash(t.refund))+line('收入',cash(t.income))+line('不计收支',cash(sum(rows,'neutral')))+
   '<p class="bodycopy" style="margin-top:12px">净支出已扣除独立退款。</p></div>'
   const list=categories.map(c=>[c,sum(rows.filter(r=>r.category===c),'expense')]).filter(x=>x[1]).sort((a,b)=>b[1]-a[1])
-  return fundingView(rows)+html+'<div class="section"><h2>支出分类</h2><p class="muted">按退款前金额统计</p>'+list.map(([c,n])=>btn('rank','<span class="row"><span>'+c+'</span><b>'+cash(n)+'</b></span><div class="bar"><i style="width:'+(masked?0:100*n/t.expense)+'%"></i></div>','rank',c)).join('')+(list.length?'':'<p class="empty">该月暂无支出</p>')+'</div>'
+  return fundingView(rows,'income')+fundingView(rows)+html+'<div class="section"><h2>支出分类</h2><p class="muted">按退款前金额统计</p>'+list.map(([c,n])=>btn('rank','<span class="row"><span>'+c+'</span><b>'+cash(n)+'</b></span><div class="bar"><i style="width:'+(masked?0:100*n/t.expense)+'%"></i></div>','rank',c)).join('')+(list.length?'':'<p class="empty">该月暂无支出</p>')+'</div>'
 }
 function importView(){
   const history=book.history.slice(0,20).map(h=>'<div class="hist"><div class="grow"><b>'+e(h.source)+'</b><small>'+e(h.date)+'</small></div><span>'+h.n+' 笔</span>'+btn('undo','撤销','link',h.id)+'</div>').join('')
-  return head('导入')+'<div class="tools">'+tool('photos','album','相册截图','可多选')+tool('pick','FileDown','账单文件','微信 XLSX · 支付宝 CSV')+'</div>'+
+  return head('导入')+'<div class="tools">'+tool('photos','album','相册截图','收支与余额 · 可多选')+tool('pick','FileDown','账单文件','微信 XLSX · 支付宝 CSV')+'</div>'+
     (!demo&&pending.length?inboxCard():'')+(history?'<section class="section"><h2>导入记录</h2>'+history+'</section>':'')
 }
 function tool(action,k,title,sub){
@@ -224,8 +225,8 @@ async function saveDraft(force){
   if(d.length===16)d+=':00'
   const bad=t=>by('dwarning').innerHTML='<p class="banner warn">'+t+'</p>'
   if(!sourceList.includes(s)||!m||!/^\d{1,10}(\.\d{1,2})?$/.test(v)||!Number(v)||d.length!==19)return bad('请选择平台，填写有效的时间、金额和商户。')
-  const r={id:'single:'+uid(),merchant:m,funding:by('dfund').value,cents:Math.round(Number(v)*100),category:by('dcat').value||(k==='expense'?BookSchema.category(book,m):classify(m)),source:s,date:d,kind:k,note:rawDraft.cents?'单笔详情':'手动添加'}
-  if(rawDraft.order&&k!=='refund'&&(!rawDraft.source||s===rawDraft.source))r.id=(s==='微信'?'wx':'ali')+':t:'+encodeURIComponent(rawDraft.order)
+  const r={id:'single:'+uid(),merchant:m,funding:by('dfund').value,cents:Math.round(Number(v)*100),category:by('dcat').value||(k==='income'?'收入':k==='expense'?BookSchema.category(book,m):classify(m)),source:s,date:d,kind:k,note:rawDraft.cents?'单笔详情':'手动添加'}
+  if(rawDraft.order&&k!=='refund'&&(!rawDraft.source||s===rawDraft.source))r.id=(s==='微信'?'wx':s==='银行'?'bank':'ali')+':t:'+encodeURIComponent(rawDraft.order)
   if(book.rows.some(t=>t.id===r.id))return bad('相同订单号已在账本中，无需再记。')
   const existing=Capture.index(book.rows).find(r)
   if(!force&&existing){
@@ -285,7 +286,7 @@ async function commit(){
   staged=null
 }
 function options(){
-  const smart=demo?'':'<label class="switchline"><span><b>智能入账</b><small>有明确交易时间的消费只核对疑点</small></span><input type="checkbox" role="switch" id="smartCapture" '+(book.smartCapture===false?'':'checked')+'></label>'
+  const smart=demo?'':'<label class="switchline"><span><b>智能入账</b><small>明确的收支自动记，余额单独更新</small></span><input type="checkbox" role="switch" id="smartCapture" '+(book.smartCapture===false?'':'checked')+'></label>'
   sheet('设置',smart+menu('quick','Phone','操作按钮记账')+
     (demo?menu('exit','LogOut','退出演示'):menu('backup','Download','导出备份')+menu('recover','FileUp','恢复备份')+menu('csv','Table2','导出 CSV')+menu('demo','List','演示账本')))
   if(!demo)by('smartCapture').onchange=ev=>{
@@ -295,7 +296,7 @@ function options(){
 }
 function exportCSV(){
   const quote=v=>{let s=String(v);if(/^\s*[=+@-]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"'}
-  const lines=[['日期','来源','商户','分类','类型','金额（元）','备注','付款方式'],...book.rows.slice().sort(byDate).map(r=>[r.date,r.source,r.merchant,r.category,names[r.kind],(r.cents/100).toFixed(2),r.note,r.funding||''])]
+  const lines=[['日期','来源','商户','分类','类型','金额（元）','备注','付款方式或到账账户'],...book.rows.slice().sort(byDate).map(r=>[r.date,r.source,r.merchant,r.category,names[r.kind],(r.cents/100).toFixed(2),r.note,r.funding||''])]
   return download('合账明细-'+today()+'.csv','\ufeff'+lines.map(row=>row.map(quote).join(',')).join('\r\n'))
 }
 let restoring
@@ -303,7 +304,7 @@ async function restore(file){
   if(!file)return
   if(file.size>50*1024*1024)throw Error('备份文件超过 50 MB。')
   try{restoring=validate(JSON.parse(await file.text()))}catch{throw Error('请使用合账导出的完整 JSON 备份。')}
-  sheet('确认恢复','<p class="bodycopy">备份内有 '+restoring.rows.length+' 笔，恢复后会替换当前 '+book.rows.length+' 笔记录。请确保已备份。</p><div class="actions">'+btn('close','取消','secondary')+btn('restoreOK','替换账本','primary')+'</div>')
+  sheet('确认恢复','<p class="bodycopy">备份内有 '+restoring.rows.length+' 笔和 '+(restoring.balances||[]).length+' 个账户余额，恢复后会替换当前 '+book.rows.length+' 笔记录和全部余额。请确保已备份。</p><div class="actions">'+btn('close','取消','secondary')+btn('restoreOK','替换账本','primary')+'</div>')
 }
 // 操作按钮可能在界面已经打开时写入本地文件。只在可见且没有编辑中的表单时接收刷新。
 let refreshing=false,deferredRefresh=false
@@ -339,6 +340,13 @@ async function act(a,v){
       if(a==='list'&&repeat){window.scrollTo(0,0);await checkBook(true)}
       return
     }
+    case 'accounts':return openAccounts()
+    case 'editBalance':return editBalance(v)
+    case 'stampNow':by('balanceDate').value=Accounts.stamp(new Date()).replace(' ','T');return
+    case 'setBalance':return setBalance(v)
+    case 'forgetBalance':return sheet('移除'+Accounts.label(v)+'余额？','<p class="bodycopy">保留所有收支和退款记录。</p><div class="actions">'+btn('accounts','取消','secondary')+btn('removeBalance','移除','secondary danger',v)+'</div>')
+    case 'removeBalance':case 'restoreBalance':return revertBalance(v,a==='restoreBalance')
+    case 'confirmBalances':case 'skipBalances':return commitBalances(a==='skipBalances')
     case 'close':return panel.close()
     case 'mask':masked=!masked;return render()
     case 'month':return pickMonth()
@@ -350,7 +358,7 @@ async function act(a,v){
     case 'next':limit+=100;return render()
     case 'search':case 'filter':return filterBox(a==='search')
     case 'apply':query=by('needle').value.trim();cat=by('cats').value;fund=by('filterfund').value;kind=by('types').value;limit=70;return go('list')
-    case 'fund':fund=v;cat=query='';kind='expense';limit=70;return go('list')
+    case 'incomeFund':case 'fund':fund=v;cat=query='';kind=a==='incomeFund'?'income':'expense';limit=70;return go('list')
     case 'rank':fund='';cat=v;query='';kind='expense';limit=70;return go('list')
     case 'clear':reset();return go(screen==='stats'?'stats':'list')
     case 'more':return options()
@@ -380,7 +388,7 @@ async function act(a,v){
     case 'addlist':return addList()
     case 'submit':case 'force':return saveDraft(a==='force')
     case 'inbox':return inboxBox()
-    case 'openpending':return (pending[+v].aliCards||pending[+v].smartList)?allPending([pending[+v]]):pending[+v].type==='list'?review(pending[+v]):draft(pending[+v],pending[+v].uid)
+    case 'openpending':return (pending[+v].bankCards||pending[+v].incomeCards||pending[+v].aliCards||pending[+v].smartList)?allPending([pending[+v]]):pending[+v].type==='list'?review(pending[+v]):draft(pending[+v],pending[+v].uid)
     case 'ignore':{const next={...book,seen:[...(book.seen||[]),v]};if(!demo)await write(next);book=next;pending=pending.filter(d=>d.uid!==v);return go('list')}
     case 'update':case 'updateAgain':{
       const old=book.rows[+v]

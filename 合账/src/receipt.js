@@ -149,7 +149,7 @@
     const ali = /支付宝|花呗|余额宝|蚂蚁金服/.test(body)
     const orderText = field(lines, /^(?:微信支付|支付宝)?(?:交易单号|交易订单号|交易号|订单号|转账单号)/).replace(/\s/g, '')
     const order = /^[a-zA-Z0-9_-]{6,64}$/.test(orderText) && /\d/.test(orderText) ? orderText : ''
-    const funding = globalThis.Ledger?.fundingFromText(body)
+    const funding = globalThis.Ledger?.fundingFromText(body,kind)
     return { source: wx === ali ? '' : wx ? '微信' : '支付宝', merchant: merchantOf(lines, best.i, kind),
       date: dateOf(lines, now, kind), cents: best.cents, kind, order, ...(funding ? { funding } : {}) }
   }

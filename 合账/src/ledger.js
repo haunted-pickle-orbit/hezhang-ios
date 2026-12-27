@@ -82,16 +82,30 @@
     const result = name && type === '银行卡' ? name : name + type
     return result !== previous ? result : ''
   }
-  const fundingColumns = [
-    '支付方式', '付款方式', '收/付款方式', '收付款方式', '扣款方式', '付款账户', '支付账户', '扣款账户',
-    '付款银行', '扣款银行'
-  ]
-  const fundingLabel = new RegExp('^(?:' + fundingColumns.join('|') + '):?')
+  // 方向相反的字段属于交易对方。只接受完整列名，不匹配「商户收款账户」「收单机构」等。
+  const fundingRoles = {
+    shared: ['收/付款方式', '收付款方式', '收/付款账户', '收付款账户'],
+    expense: ['支付方式', '付款方式', '扣款方式', '付款账户', '支付账户', '扣款账户', '转出账户',
+      '付款银行', '扣款银行', '付款银行卡', '扣款银行卡', '支付银行卡', '扣款卡'],
+    income: ['到账方式', '入账方式', '收款方式', '到账账户', '入账账户', '收款账户', '转入账户',
+      '到账银行', '收款银行', '到账银行卡', '收款银行卡', '转入银行卡'],
+    refund: ['退款去向', '退款方式', '退款账户', '退款到账账户', '退回账户', '退至']
+  }
+  const roleOf = new Map()
+  for (const [role, names] of Object.entries(fundingRoles)) for (const name of names) roleOf.set(name, role)
+  const fundingLabels = Object.freeze([...roleOf.keys()].sort((a, b) => b.length - a.length))
+  const fundingLabel = new RegExp('^(' + fundingLabels.join('|') + '):?')
+  const accountKey = value => key(value).replace(/帐/g, '账')
+  // 对账表的商品说明和备注有时也带有卡片标识。先清理再生成无订单号交易的去重键。
+  const cardSuffix = /((?:银行|工行|农行|建行|中行|招行|交行|邮储|储蓄卡|借记卡|信用卡|贷记卡|银行卡))\s*[-:：]?\s*[(（]?\s*(?:(?:尾号|卡号)(?:为)?[:：]?\s*)?[*xX•·]{0,16}\s*[\d０-９]{4,19}[)）]?/g
+  const description = value => field(value).replace(cardSuffix, '$1')
+    .replace(/[(（]?(?:卡号|尾号)(?:为)?\s*[:：]?\s*[*xX•·]{0,16}\s*[\d０-９]{4,19}[)）]?/g, '').trim()
   const issuer = name => aliasesByBank.get(name.replace(/股份有限公司$/, '').toUpperCase()) || ''
   const unknownBank = /^(?:[\u3400-\u9fffA-Za-z]{1,24}银行|农信社|农村信用社|农商行)$/
 
   function singleFunding(value) {
-    const s = value.replace(/^(?:微信支付|支付宝|微信钱包|微信)[-:·]?/, '')
+    const s = value.replace(/^(?:微信支付|支付宝|微信钱包|微信)\(([^()]+)\)$/, '$1')
+      .replace(/^(?:微信支付|支付宝|微信钱包|微信)[-:·]?/, '')
       .replace(/^使用(?=.+(?:支付|付款)$)/, '').replace(/(?:快捷)?(?:支付|付款)$/, '')
     if (/^零钱通(?:\([^()]{1,25}\))?$/.test(s)) return '零钱通'
     if (/^零钱$/.test(s)) return '零钱'
@@ -119,17 +133,35 @@
   function fundingOf(value) {
     if (typeof value !== 'string' || value.length > 200) return ''
     const s = key(value).replace(/[\u200c-\u200f]/g, '').replace(/^💳|[>›»]+$/g, '')
-    if (!s || /商品|商户|订单|备注|验证码|手机号|还款|提现|账户充值|收款方|收单|收款银行|服务机构|清算机构/.test(s)) return ''
+    if (!s || /商品|商户|商家|订单|备注|验证码|手机号|还款|提现|账户充值|收款方|收单|收款银行|服务机构|清算机构/.test(s)) return ''
     if (/^组合(?:支付|付款)(?:\(.+\))?$/.test(s)) return '组合支付'
     const parts = s.split(/[+&、]/)
     if (parts.length === 1) return singleFunding(s)
     return parts.every(singleFunding) ? '组合支付' : ''
   }
 
-  function fundingFromText(value) {
+  // 先选与收支方向对应的字段。只有较具体的银行名和卡类可以互补，冲突时保持未知。
+  function fundingFor(entries, kind) {
+    const priority = kind === 'income' ? ['income', 'shared'] :
+      kind === 'refund' ? ['refund', 'income', 'shared', 'expense'] : ['expense', 'shared']
+    let rank = Infinity, found = '', conflict = false
+    for (const [label, method] of entries) {
+      const next = label ? priority.indexOf(roleOf.get(label)) : priority.length
+      if (next < 0 || next > rank) continue
+      if (next < rank) { rank = next; found = ''; conflict = false }
+      if (!fundings.includes(method)) { conflict = true; continue }
+      if (!found || found === method) { found = method; continue }
+      const better = fundingUpgrade(found, method)
+      if (better) found = better
+      else if (!fundingUpgrade(method, found)) conflict = true
+    }
+    return conflict ? '' : found
+  }
+
+  function fundingFromText(value, kind = 'expense') {
     if (typeof value !== 'string' || value.length > 40000) return ''
-    const lines = value.split(/\r\n?|\n/).map(key)
-    let found = ''
+    const lines = value.split(/\r\n?|\n/).map(accountKey)
+    const entries = []
     for (let i = 0; i < lines.length; i++) {
       const label = lines[i].match(fundingLabel)
       if (!label) continue
@@ -139,10 +171,9 @@
       const suffix = lines[at + 1] || ''
       const method = (/^(?:银联|VISA|MasterCard)?(?:储蓄卡|借记卡|信用卡|贷记卡)(?:\(|尾号|\d|$)/i.test(suffix) &&
         raw && fundingOf(raw + suffix)) || fundingOf(raw)
-      if (!method || (found && found !== method)) return ''
-      found = method
+      entries.push([label[1], method])
     }
-    return found
+    return fundingFor(entries, kind)
   }
 
   const aliases = {
@@ -153,7 +184,6 @@
     item: ['商品', '商品说明', '商品名称', '交易说明', '商品描述'],
     type: ['交易分类', '交易类型', '类型', '分类'],
     status: ['当前状态', '交易状态', '支付状态', '状态'],
-    funding: fundingColumns,
     order: ['交易单号', '交易订单号', '交易号', '微信支付订单号', '支付宝交易号', '订单号'],
     memo: ['备注', '交易备注']
   }
@@ -181,7 +211,12 @@
         const wx = /微信支付订单号|当前状态|商户单号|交易单号/.test(signature)
         const source = (ali !== wx ? (ali ? '支付宝' : '微信') : '') || preamble || origin(hint)
         if (!source) throw new Error('无法判断账单来自微信还是支付宝，请选择带原始表头的个人对账文件。')
-        return { source, cols, start: i + 1 }
+        const accounts = []
+        for (const [j, name] of names.entries()) {
+          const label = accountKey(name)
+          if (roleOf.has(label)) accounts.push([j, label])
+        }
+        return { source, cols, accounts, start: i + 1 }
       }
       preamble ||= origin(names.join(' '))
     }
@@ -223,6 +258,13 @@
     return Number.isSafeInteger(cents) ? cents : null
   }
 
+  function internalTransfer(value) {
+    const s = key(value).replace(/帐/g, '账').replace(/[-·:]/g, '')
+    return /提现|(?:零钱通?|余额宝?)(?:自动)?(?:充值|转入|转出)|(?:充值到?|转入|转出至?)(?:微信|支付宝)?(?:零钱通?|余额宝?)/.test(s) ||
+      /(?:信用卡|花呗|借呗|白条|网商贷|微粒贷).{0,6}还款/.test(s) ||
+      /(?:本人|自己|同名|自有)(?:银行)?(?:账户|银行卡|卡)?(?:间|之间)?(?:互转|转账|转入|转出)|转(?:至|到|入)(?:本人|自己|同名)(?:账户|银行卡)|账户互转/.test(s)
+  }
+
   function kindOf(dir, type, status, item) {
     // 原订单上“已退款”只表示状态，不能再冲减一次；退款以单列的流水为准。
     if (/退款失败|退款关闭|退款中|退款处理中/.test(status)) {
@@ -232,8 +274,7 @@
     }
     if (/退款|退回|退还|退货/.test(type) ||
         (!/^支(?:出)?$/.test(dir) && (/退款成功|已退还|已退款|已退回/.test(status) || /^(?:退款|退回)(?:$|[-:： ])/.test(item)))) return 'refund'
-    if (/还款|提现|余额宝转入|余额宝转出|零钱通转[入出]|零钱充值|余额充值/.test(type) ||
-        /^(?:信用卡|花呗|借呗|白条|网商贷|微粒贷).{0,6}还款/.test(item)) return 'neutral'
+    if (/还款/.test(type) || internalTransfer(type) || internalTransfer(item)) return 'neutral'
     if (/^(?:支出|支|付款)$/.test(dir)) return 'expense'
     if (/^(?:收入|收|收款)$/.test(dir)) return 'income'
     if (/^(?:不计(?:入)?收支|其他|中性|\/|--?)$/.test(dir)) return 'neutral'
@@ -249,7 +290,7 @@
 
   function parse(rows, sourceHint = '') {
     if (!Array.isArray(rows)) throw new Error('无法读取账单表格。')
-    const { source, cols, start } = header(rows, sourceHint)
+    const { source, cols, accounts, start } = header(rows, sourceHint)
     const records = []
     const seen = new Map()
     let invalid = 0, skipped = 0
@@ -259,7 +300,7 @@
       const cell = name => row[cols[name]]
       const dateCell = text(cell('date'))
       if (aliases.date.includes(key(dateCell)) || /^(?:[-=＊*]{3,}|总计|总共|合计|共计|共\s*\d+\s*笔|收入[:：]|支出[:：]|说明[:：]|温馨提示|导出时间)/.test(dateCell)) continue
-      const type = field(cell('type')), status = field(cell('status')), item = field(cell('item'))
+      const type = description(cell('type')), status = description(cell('status')), item = description(cell('item'))
       const kind = kindOf(key(cell('direction')), type, status, item)
       if (kind === 'skip') { skipped++; continue }
       const date = dateOf(cell('date'))
@@ -267,8 +308,8 @@
       if (!date || !kind || cents === null) { invalid++; continue }
       if (!cents) { skipped++; continue }
 
-      const merchant = field(cell('merchant')) || item || type || '未知商户'
-      const note = [...new Set([item, field(cell('memo')), /退/.test(status) ? status : '']
+      const merchant = description(cell('merchant')) || item || type || '未知商户'
+      const note = [...new Set([item, description(cell('memo')), /退/.test(status) ? status : '']
         .filter(s => s && s !== merchant))].join(' · ')
       let category = classify(merchant, item + ' ' + type)
       if (kind === 'income' && category === '其他') category = '收入'
@@ -286,7 +327,15 @@
         id = base + ':' + ordinal
       }
       const record = { id, source, date, merchant, note, category, kind, cents }
-      const funding = fundingOf(cell('funding'))
+      const methods = []
+      for (const [index, label] of accounts) {
+        const raw = field(row[index])
+        if (!raw) continue
+        // 微信对账表把同一列「支付方式」用于收支两侧，单笔付款页没有这个约定。
+        const shared = source === '微信' && kind === 'income' && label === '支付方式'
+        methods.push([shared ? '收/付款方式' : label, fundingOf(raw)])
+      }
+      const funding = fundingFor(methods, kind)
       if (funding) record.funding = funding
       records.push(record)
     }
@@ -309,5 +358,6 @@
     return { records: [...index.values()], added, duplicates }
   }
 
-  globalThis.Ledger = Object.freeze({ parse, merge, classify, categories, fundingOf, fundingFromText, fundings, bankOf, cardType, fundingUpgrade })
+  globalThis.Ledger = Object.freeze({ parse, merge, classify, categories, fundingOf, fundingFromText, fundings,
+    bankOf, cardType, fundingUpgrade, fundingLabels, fundingFor, internalTransfer })
 })()

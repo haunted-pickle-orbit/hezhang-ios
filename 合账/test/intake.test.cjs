@@ -1,6 +1,6 @@
 const {test}=require('node:test')
 const assert=require('node:assert/strict')
-for(const name of ['ledger','schema','receipt','quick','billlist','wxdetail','wxcards','alicards','matching','capture','photos','intake','reconcile'])
+for(const name of ['ledger','schema','receipt','quick','billlist','wxdetail','wxcards','alicards','accounts','balances','income','bankspend','matching','capture','photos','intake','reconcile'])
   require('../src/'+name+'.js')
 const now=new Date(2026,0,5,16,0)
 const card=(shop,time,amount,method='农行储蓄卡')=>[shop,time,'付款成功','￥'+amount,'查看详情','付款方式 '+method].join('\n')

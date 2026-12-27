@@ -100,7 +100,7 @@ def offline_pack():
 def phone_page(path, ocr_path=None):
     offline = (f'<p><a href="{ocr_path}" download="hezhang-ocr-v1.zip">备用 · 下载离线识别包</a></p>'
                if ocr_path else '')
-    return layout('合账识别版 0.6.1', f'''
+    return layout('合账识别版 0.7.0', f'''
 <p>先<a rel="noreferrer" href="https://apps.apple.com/cn/app/scriptable/id1405459188">安装 Scriptable</a>。升级前请备份旧账本。</p>
 <a class="button" href="{path}" download="合账识别版.scriptable">下载合账识别版.scriptable</a>
 <p>在 Safari 下载列表打开文件，用 Scriptable 导入并运行。已有快捷指令请改选新脚本。</p>
@@ -135,7 +135,7 @@ def desktop_page(url, payload=None):
         z.writestr(PACKAGE.name, payload if payload is not None else PACKAGE.read_bytes())
     encoded = base64.b64encode(pack.getvalue()).decode("ascii")
     address = url.split('/')[2].split(':')[0]
-    return layout('合账识别版 0.6.1', f"""
+    return layout('合账识别版 0.7.0', f"""
 <div id="status" aria-live="polite">正在检查传输服务…</div>
 <div id="scan" hidden>
 {code}

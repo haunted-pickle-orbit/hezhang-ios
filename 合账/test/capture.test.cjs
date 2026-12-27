@@ -1,6 +1,6 @@
 const {test}=require('node:test')
 const assert=require('node:assert/strict')
-for(const f of ['ledger','schema','receipt','billlist','quick','wxdetail','wxcards','alicards','matching','capture'])require('../src/'+f+'.js')
+for(const f of ['ledger','schema','receipt','billlist','quick','wxdetail','wxcards','alicards','accounts','balances','income','bankspend','matching','capture'])require('../src/'+f+'.js')
 const now=new Date(2026,11,27,13,10,0)
 const wx='微信支付\n支付成功\n收款方：云杉咖啡\n￥13.50\n完成'
 const ali='支付宝\n付款成功\n实付金额：13.50元\n商户名称：云杉咖啡'

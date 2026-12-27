@@ -1,6 +1,6 @@
 const {test}=require('node:test')
 const assert=require('node:assert/strict')
-for(const f of ['ledger','schema','receipt','quick','billlist','wxdetail','wxcards','alicards','matching','capture','reconcile'])require('../src/'+f+'.js')
+for(const f of ['ledger','schema','receipt','quick','billlist','wxdetail','wxcards','alicards','accounts','balances','income','bankspend','matching','capture','reconcile'])require('../src/'+f+'.js')
 const day='2026-12-27'
 const date=day+' 12:10:00'
 const base={id:'wx:t:20012345',date,merchant:'海风食堂',source:'微信',category:'餐饮',kind:'expense',cents:1350,note:''}
@@ -156,8 +156,9 @@ test('付款方式不能被识别成付款方，真正的付款方仍表示收�
    assert.equal(r.draft.merchant,'小江便利店')
  }
  const x=Capture.recognize('微信支付\n收款成功\n付款方\n甲同学\n¥9.90')
- assert.equal(x.draft.kind,'income')
- assert.equal(x.draft.merchant,'甲同学')
+ const item=x.draft.rows?.[0]||x.draft
+ assert.equal(item.kind,'income')
+ assert.equal(item.merchant,'甲同学')
  assert.equal(x.eligible,false)
  const y=Capture.recognize('微信支付\n支付成功\n付款方式\n示例银行(1234)\n¥6.00')
  assert.equal(y.draft.merchant,'')

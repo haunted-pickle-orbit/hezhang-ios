@@ -3,25 +3,25 @@ const unknown='未标明'
 function fundingField(id,value='',filter=false){
   const used=book.rows.map(r=>r.funding||unknown)
   const preferred=['农业银行储蓄卡','工商银行储蓄卡','农业银行信用卡','工商银行信用卡','零钱','余额','零钱通','余额宝','花呗','银行卡','信用卡','储蓄卡','农业银行','工商银行']
-  const items=filter?[...new Set(used)]:[...new Set([...preferred,...used.filter(x=>x!==unknown),...Ledger.fundings.filter(x=>!Ledger.bankOf(x)),value].filter(Boolean))]
-  const choices=[['',filter?'全部方式':unknown],...same(items)]
-  return '<label>付款方式<select id="'+id+'">'+opts(choices,value||'')+'</select></label>'
+  const items=filter?[...new Set([...used,...used.map(Accounts.key)])]:[...new Set([...preferred,...used.filter(x=>x!==unknown),...Ledger.fundings,value].filter(Boolean))]
+  const choices=[['',filter?'全部方式':unknown],...items.map(v=>[v,Accounts.label(v)])]
+  return '<label>扣款或到账账户<select id="'+id+'">'+opts(choices,value||'')+'</select></label>'
 }
-function fundingView(rows){
-  const total=sum(rows,'expense')
+function fundingView(rows,type='expense'){
+  const incoming=type==='income',total=sum(rows,type)
   if(!total)return ''
   const colors=['var(--signal)','#62b59e','#7e9bb1','#a69fae','#c8ab89','#9fbaa2','#abbbbb']
   const groups=new Map()
-  for(const r of rows)if(r.kind==='expense'){
-    const key=r.funding||unknown
+  for(const r of rows)if(r.kind===type){
+    const key=Accounts.key(r.funding)||unknown
     const t=groups.get(key)||{key,n:0,amount:0}
     t.n++;t.amount+=r.cents;groups.set(key,t)
   }
   const list=[...groups.values()].sort((a,b)=>b.amount-a.amount).map((a,i)=>({...a,color:a.key===unknown?'#9697a7':colors[i%colors.length]}))
   const graph=masked?'':'<div class="fundbar" aria-hidden="true">'+list.map(r=>'<i style="background:'+r.color+';width:'+r.amount/total*100+'%"></i>').join('')+'</div>'
-  return '<section class="section fundview"><div class="row"><h2 class="grow">钱从哪里扣</h2><small>退款前支出</small></div>'+graph+
-    list.map(r=>btn('fund','<i class="dot" style="background:'+r.color+'"></i><span class="grow">'+e(r.key)+' <small>'+r.n+' 笔</small></span><b>'+cash(r.amount)+'</b>'+icon('ChevronRight'),'menuitem funding',r.key)).join('')+
-    (groups.has(unknown)?'<p class="subhint">账单没写明的付款方式可点进明细补充。</p>':'')+'</section>'
+  return '<section class="section fundview"><div class="row"><h2 class="grow">'+(incoming?'收入到账':'钱从哪里扣')+'</h2><small>'+(incoming?'合计 ':'退款前 ')+cash(total)+'</small></div>'+graph+
+    list.map(r=>btn(incoming?'incomeFund':'fund','<i class="dot" style="background:'+r.color+'"></i><span class="grow">'+e(Accounts.label(r.key))+' <small>'+r.n+' 笔</small></span><b>'+cash(r.amount)+'</b>'+icon('ChevronRight'),'menuitem funding',r.key)).join('')+
+    (groups.has(unknown)?'<p class="subhint">未标明的账户可点进明细补充。</p>':'')+'</section>'
 }
 async function parsePhoneFile(f){
   const bytes=Uint8Array.from(atob(f.body),c=>c.charCodeAt(0))
@@ -43,7 +43,7 @@ function inboxBox(){
     const info=lines.get(d)
     const t=d.type==='list'?'list':info.state
     const meta= t==='list'?d.rows.length+' 笔 · 整屏核对':(d.source||'平台待确认')+' · '+String(d.date||'').slice(5,16)+(d.funding?' · '+d.funding:'')
-    const title=t==='list'?(d.source||'账单')+'列表':d.merchant||'待核对'
+    const title=t==='list'?(d.incomeCards?(d.source||'')+'收入':(d.source||'账单')+'列表'):d.merchant||'待核对'
     const toggle=t==='ready'?'<input type="checkbox" class="pickdraft" value="'+i+'" aria-label="选择第 '+(i+1)+' 笔" checked>':''
     const badge=t==='possible'?'可能重复':t==='exact'?'已在账本':t==='check'?'单独核对':''
     const main='<span class="grow"><b>'+e(title)+'</b><small>'+e(meta)+'</small></span>'+(d.cents?'<b>'+cash(d.cents)+'</b>':'')+icon('ChevronRight')
