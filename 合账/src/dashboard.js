@@ -1,7 +1,7 @@
 const albumIcon='<svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="3" width="16" height="15" rx="3"/><path d="M2.5 7v10a4 4 0 004 4h11M6 15l4-4 3 3 4-5 4 5"/><circle cx="11" cy="7.5" r="1.25"/></svg>'
 function head(title){
-  return '<header><span class="brandmark" aria-hidden="true"><i></i><i></i></span><h1>'+title+'</h1>'+(demo?btn('exit','退出演示','tag'):'')+'<span class="grow"></span>'+
-    (screen==='import'?'':btn('month',label(month)+icon('ChevronDown'),'period')+(screen==='list'?ibtn('search','Search','搜索') : ''))+'</header>'
+  return '<header><span class="brandmark" aria-hidden="true"><i></i><i></i></span><h1>'+title+'</h1><span class="grow"></span>'+
+    (screen==='import'?(demo?btn('exit','退出演示','tag'):''):monthControls()+(screen==='list'?ibtn('search','Search','搜索') : ''))+'</header>'
 }
 function render(){
   const item=(k,ic,text)=>btn(k,icon(ic)+text,screen===k?'active':'')
@@ -10,6 +10,30 @@ function render(){
   const animate=main.dataset.view!==screen
   main.dataset.view=screen
   main.innerHTML=screen==='import'?importView():home()
+  const summary=main.querySelector('.summary')
+  if(summary){
+    // 只在金额区横滑翻月，日支出图仍可左右拖动。交给系统处理纵向滚动和边缘手势。
+    let start,chart
+    summary.addEventListener('touchstart',ev=>{
+      const t=ev.touches[0]
+      chart=!!ev.target.closest('.pulse')
+      start=ev.touches.length===1&&(chart||ev.target.closest('.total,.twocol'))&&t.clientX>25&&t.clientX<innerWidth-25?t:null
+    },{passive:true})
+    // 拦住横向拖动的惯性手势，避免浏览器吞掉松手后的第一次点按。
+    summary.addEventListener('touchmove',ev=>{
+      if(!start||!ev.cancelable||ev.touches.length!==1)return
+      const t=ev.touches[0]
+      if(Math.abs(t.clientX-start.clientX)>Math.abs(t.clientY-start.clientY))ev.preventDefault()
+    },{passive:false})
+    summary.addEventListener('touchcancel',()=>{start=null},{passive:true})
+    summary.addEventListener('touchend',ev=>{
+      if(!start)return
+      const t=ev.changedTouches[0],x=t.clientX-start.clientX,y=t.clientY-start.clientY
+      start=null
+      if(!chart&&!ev.touches.length&&Math.abs(x)>Math.max(55,Math.abs(y)*2)&&!panel.open)
+        switchMonth(shiftMonth(x<0?1:-1))
+    },{passive:true})
+  }
   const pulse=main.querySelector('.pulse')
   if(pulse){
     const buttons=Array.from(pulse.querySelectorAll('button'))
@@ -33,12 +57,14 @@ function render(){
     main.animate([{opacity:.75,transform:'translateY(5px)'},{opacity:1,transform:'none'}],{duration:200,easing:'ease-out'})
 }
 function hero(rows,filtered=false){
-  const t=totals(rows),title=filtered?'筛选后'+(names[kind]||'净支出'):'本月净支出'
+  const t=totals(rows),title=filtered?'筛选后'+(names[kind]||'净支出'):(month===nowMonth()?'本月':Number(month.slice(5))+'月')+'净支出'
   const value=cash(filtered&&kind?sum(rows,kind):t.net)
   const display=value.replace(/(-?¥)/,'<span>$1</span>').replace(/(\.\d\d)$/,'<em>$1</em>')
   const zone=(text,n)=>'<div><span>'+text+'</span><b>'+cash(n)+'</b></div>'
   const size=value.length>13?' tiny':value.length>9?' long':''
-  return '<section class="summary"><div class="cap">'+title+ibtn('mask',masked?'EyeOff':'Eye',masked?'显示金额':'隐藏金额')+'</div>'+
+  return '<section class="summary"><div class="cap">'+title+ibtn('mask',masked?'EyeOff':'Eye',masked?'显示金额':'隐藏金额')+
+    '<span class="grow"></span>'+(demo?btn('exit','退出演示','tag'):'')+
+    (month!==nowMonth()?btn('thismonth','回到本月','todayLink'):'')+'</div>'+
     '<div class="total'+size+'">'+display+'</div><div class="twocol">'+zone('收入',t.income)+zone('结余',t.balance)+'</div>'+
     trend(rows)+'</section>'
 }

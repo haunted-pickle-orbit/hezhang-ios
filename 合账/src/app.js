@@ -53,10 +53,15 @@ function entry(r,idx){
   const pos=r.kind==='income'||r.kind==='refund',neutral=r.kind==='neutral'
   return btn('detail',tile(r)+'<span class="grow"><b>'+e(r.merchant)+'</b><small>'+platform(r.source)+' · '+(r.note.includes('仅日期')?'仅日期':r.date.slice(11,16))+(r.funding?' · '+e(r.funding):'')+(neutral||r.kind==='refund'?' · '+names[r.kind]:'')+(r.via==='quick'?' · 快捷记账':r.via==='list'?' ':r.via==='inbox'?' · 核对':'')+'</small></span><span class="amt '+(pos?'pos':neutral?'muted':'')+'">'+(masked||neutral?'':pos?'+':'-')+cash(r.cents)+'</span>','entry',idx)
 }
+function viewRows(period=''){
+  return book.rows.filter(r=>(!period||r.date.startsWith(period))&&(!source||r.source===source)&&
+    (screen==='stats'||(!fund||(r.funding||unknown)===fund)&&(!cat||r.category===cat)&&(!kind||r.kind===kind)&&
+    (!query||[r.merchant,r.note,r.category,r.source,r.date,r.funding||unknown,masked?'':(r.cents/100).toFixed(2)].join(' ').toLowerCase().includes(query.toLowerCase()))))
+}
 function home(){
-  const isStats=screen==='stats', noData=!book.rows.length
-  const base=book.rows.filter(r=>r.date.startsWith(month)&&(!source||r.source===source))
-  const rows=isStats?base:base.filter(r=>(!fund||(r.funding||unknown)===fund)&&(!cat||r.category===cat)&&(!kind||r.kind===kind)&&(!query||[r.merchant,r.note,r.category,r.source,r.date,r.funding||unknown,masked?'':(r.cents/100).toFixed(2)].join(' ').toLowerCase().includes(query.toLowerCase()))).sort(byDate)
+  const isStats=screen==='stats',noData=!book.rows.length
+  const rows=viewRows(month)
+  if(!isStats)rows.sort(byDate)
   const active=!isStats&&(cat||kind||query||fund)
   let html=head(isStats?'统计':'合账')+hero(rows,!!active)
   if(!demo&&pending.length)html+=inboxCard()
@@ -66,13 +71,13 @@ function home(){
     (isStats?'':ibtn('filter','SlidersHorizontal','筛选',active?'active':''))+'</div>'
 
   if(!demo&&!isStats){
-    const old=book.rows.findIndex(oldMerchantError)
+    const old=book.rows.findIndex(r=>r.date.startsWith(month)&&oldMerchantError(r))
     if(old>=0)html+=btn('detail','有一笔旧记录的商户可能识别有误，点此核对 '+icon('ChevronRight'),'banner warn full',old)
   }
-  if(isStats)return html+stats(base)
+  if(isStats&&rows.length)return html+stats(rows)
   if(active)html+=btn('clear',e([query,cat,names[kind],fund].filter(Boolean).join(' · '))+' ×','tag break')
+  if(!rows.length)return html+emptyMonth()
   const idx=new Map(book.rows.map((r,i)=>[r,i]))
-  if(!rows.length)return html+'<section class="empty"><h2>没有符合条件的账单</h2>'+btn('clear','重置筛选')+'　'+btn('month','切换月份')+'</section>'
   const daily={}
   for(const r of rows)(daily[r.date.slice(0,10)]??=[]).push(r)
   html+='<div class="days">'
@@ -90,7 +95,7 @@ function stats(rows){
   let html='<div class="section"><h2>收支汇总</h2>'+line('支出原额',cash(t.expense))+line('已退回',cash(t.refund))+line('收入',cash(t.income))+line('不计收支',cash(sum(rows,'neutral')))+
   '<p class="bodycopy" style="margin-top:12px">净支出已扣除独立退款。</p></div>'
   const list=categories.map(c=>[c,sum(rows.filter(r=>r.category===c),'expense')]).filter(x=>x[1]).sort((a,b)=>b[1]-a[1])
-  return fundingView(rows)+html+'<div class="section"><h2>支出分类</h2><p class="muted">按退款前金额统计</p>'+list.map(([c,n])=>btn('rank','<span class="row"><span>'+c+'</span><b>'+cash(n)+'</b></span><div class="bar"><i style="width:'+(masked?0:100*n/t.expense)+'%"></i></div>','rank',c)).join('')+(list.length?'':'<p class="empty">本月暂无支出</p>')+'</div>'
+  return fundingView(rows)+html+'<div class="section"><h2>支出分类</h2><p class="muted">按退款前金额统计</p>'+list.map(([c,n])=>btn('rank','<span class="row"><span>'+c+'</span><b>'+cash(n)+'</b></span><div class="bar"><i style="width:'+(masked?0:100*n/t.expense)+'%"></i></div>','rank',c)).join('')+(list.length?'':'<p class="empty">该月暂无支出</p>')+'</div>'
 }
 function importView(){
   const history=book.history.slice(0,20).map(h=>'<div class="hist"><div class="grow"><b>'+e(h.source)+'</b><small>'+e(h.date)+'</small></div><span>'+h.n+' 笔</span>'+btn('undo','撤销','link',h.id)+'</div>').join('')
@@ -110,9 +115,73 @@ function demoBook(){
   return {v:1,rows,history}
 }
 
-function pickMonth(){
-  const all=[...new Set([nowMonth(),...months(book.rows)])].sort().reverse()
-  sheet('选择月份',all.map(m=>btn('usemonth',label(m)+(m===month?icon('Check'):''),'menuitem',m)).join(''))
+// 用整数年月运算，避免 31 日加一个月时跳过二月。
+function monthBounds(){
+  let first=1900,last=2199
+  for(const r of book.rows){
+    const year=+r.date.slice(0,4)
+    if(year<first)first=year
+    if(year>last)last=year
+  }
+  return {first,last}
+}
+const ym=(y,m)=>String(y).padStart(4,'0')+'-'+two(m)
+function shiftMonth(delta){
+  const i=+month.slice(0,4)*12+Number(month.slice(5))-1+delta
+  return ym(Math.floor(i/12),i%12+1)
+}
+function switchMonth(value){
+  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(value)||saving)return
+  const {first,last}=monthBounds()
+  if(value<ym(first,1)||value>ym(last,12))return
+  if(value===month)return panel.close()
+  month=value
+  limit=70
+  go(screen)
+}
+function stepButton(action,title,disabled){
+  return '<button type="button" class="step" data-act="'+action+'" aria-label="'+title+'" '+(disabled?'disabled':'')+'>'+icon('ChevronRight')+'</button>'
+}
+function monthControls(){
+  const {first,last}=monthBounds()
+  return '<div class="months" role="group" aria-label="切换月份">'+stepButton('prevmonth','上个月',month===ym(first,1))+
+    '<button type="button" data-act="month" class="period" aria-haspopup="dialog" aria-label="选择月份，当前'+label(month)+'">'+label(month)+icon('ChevronDown')+'</button>'+
+    stepButton('nextmonth','下个月',month===ym(last,12))+'</div>'
+}
+function pickMonth(year=+month.slice(0,4)){
+  const {first,last}=monthBounds(),now=nowMonth()
+  if(!Number.isInteger(year)||year<first||year>last)return
+  const counts=new Map()
+  for(const r of viewRows()){
+    const key=r.date.slice(0,7)
+    counts.set(key,(counts.get(key)||0)+1)
+  }
+  const years=Array.from({length:last-first+1},(_,i)=>[last-i,(last-i)+'年'])
+  const cells=Array.from({length:12},(_,i)=>{
+    const key=ym(year,i+1),n=counts.get(key)||0,active=key===month,current=key===now
+    return '<button type="button" class="monthCell'+(n?'':' vacant')+(current?' current':'')+'" data-act="usemonth" data-val="'+key+
+      '" aria-pressed="'+active+'" aria-label="'+label(key)+(current?'，本月':'')+'，'+n+' 笔"><b>'+(i+1)+'月</b>'+
+      '<small>'+n+' 笔</small></button>'
+  }).join('')
+  const filtered=source||screen==='list'&&(query||kind||cat||fund)
+  const recent=[...counts.keys()].sort().reverse().filter(m=>!m.startsWith(String(year).padStart(4,'0')+'-')).slice(0,3)
+  sheet('选择月份','<div class="yearRow">'+stepButton('prevyear','上一年',year===first)+
+    '<div class="yearValue"><select id="monthYear" aria-label="选择年份">'+opts(years,year)+'</select>'+icon('ChevronDown')+'</div>'+
+    stepButton('nextyear','下一年',year===last)+'</div><div class="monthGrid">'+cells+'</div>'+
+    '<div class="monthFoot"><span>'+(filtered?'当前筛选下的笔数':'每月账单笔数')+'</span>'+btn('thismonth','回到本月')+'</div>'+
+    (recent.length?'<div class="monthRecent">'+recent.map(m=>btn('jumpmonth',label(m),'tag',m)).join('')+'</div>':''))
+  by('monthYear').onchange=ev=>pickMonth(Number(ev.target.value))
+}
+function emptyMonth(){
+  const nearest=months(viewRows()).sort((a,b)=>{
+    const distance=m=>Math.abs((+m.slice(0,4)-Number(month.slice(0,4)))*12+Number(m.slice(5))-Number(month.slice(5)))
+    return distance(a)-distance(b)
+  })[0]
+  const filtered=source||screen==='list'&&(cat||kind||query||fund)
+  const title=Number(month.slice(5))+'月'+(filtered?'没有符合条件的账单':'还没有账单')
+  return '<section class="empty monthEmpty"><h2>'+title+'</h2>'+
+    (nearest?btn('jumpmonth','查看'+label(nearest)+icon('ChevronRight'),'link'):'')+
+    (filtered?btn('clear','重置筛选'):btn('month','切换月份'))+'</section>'
 }
 function oldMerchantError(r){
   return !r.corrected&&r.note==='单笔详情'&&/^式(?:$|[:：\s]|零钱|余额|花呗|.*银行)/.test(r.merchant)
@@ -131,7 +200,7 @@ function detail(i){
   '<div id="editerr"></div><div class="actions">'+btn('delete','删除','secondary danger',i)+btn('update','保存','primary',i)+'</div>')
 }
 function filterBox(search){
-  sheet(search?'搜索本月明细':'筛选本月明细','<label>商户、备注、日期或金额<input id="needle" maxlength="80" type="search" placeholder="例如 食堂" value="'+e(query)+'"></label>'+
+  sheet((search?'搜索':'筛选')+(month===nowMonth()?'本月':label(month))+'明细','<label>商户、备注、日期或金额<input id="needle" maxlength="80" type="search" placeholder="例如 食堂" value="'+e(query)+'"></label>'+
   '<label>收支类型<select id="types">'+opts([['','全部类型'],...Object.entries(names)],kind)+'</select></label>'+
   '<label>分类<select id="cats">'+opts([['','全部分类'],...same(categories)],cat)+'</select></label>'+
   '<div class="actions">'+btn('clear','重置','secondary')+btn('apply','查看结果','primary')+'</div>')
@@ -250,7 +319,7 @@ async function checkBook(announce=false){
     const state=JSON.parse(data),next=state.saved?validate(state.saved):fresh()
     allDrafts=state.drafts
     const nextPending=Intake.outstanding(next,allDrafts)
-    if(next.rows.length>book.rows.length&&month!==nowMonth()){month=months(next.rows)[0]||nowMonth();reset()}
+    // 自动刷新只更新数据，保留用户正在查看的月份和筛选条件。
     book=next;pending=nextPending;BookStore.adopt(state.revision)
     render()
     toast(pending.length?'账本已刷新，有待核对的记录':'账本已刷新')
@@ -273,17 +342,20 @@ async function act(a,v){
     case 'close':return panel.close()
     case 'mask':masked=!masked;return render()
     case 'month':return pickMonth()
-    case 'usemonth':month=v;reset();return go(screen)
+    case 'prevmonth':case 'nextmonth':return switchMonth(shiftMonth(a==='prevmonth'?-1:1))
+    case 'thismonth':return switchMonth(nowMonth())
+    case 'prevyear':case 'nextyear':return pickMonth(Number(by('monthYear').value)+(a==='prevyear'?-1:1))
+    case 'usemonth':case 'jumpmonth':return switchMonth(v)
     case 'src':source=v;limit=70;return render()
     case 'next':limit+=100;return render()
     case 'search':case 'filter':return filterBox(a==='search')
     case 'apply':query=by('needle').value.trim();cat=by('cats').value;fund=by('filterfund').value;kind=by('types').value;limit=70;return go('list')
     case 'fund':fund=v;cat=query='';kind='expense';limit=70;return go('list')
     case 'rank':fund='';cat=v;query='';kind='expense';limit=70;return go('list')
-    case 'clear':reset();return go('list')
+    case 'clear':reset();return go(screen==='stats'?'stats':'list')
     case 'more':return options()
-    case 'demo':backup=book;demo=true;book=demoBook();month='2026-12';masked=false;reset();return go('list')
-    case 'exit':book=backup;demo=false;month=months(book.rows)[0]||nowMonth();reset();return go('list')
+    case 'demo':backup={book,month,masked,source,query,kind,cat,fund};demo=true;book=demoBook();month='2026-12';masked=false;reset();return go('list')
+    case 'exit':({book,month,masked,source,query,kind,cat,fund}=backup);demo=false;limit=70;return go('list')
     case 'pick':if(demo)throw Error('请先退出演示，再导入实际账单。');return by('pick').click()
     case 'commit':return commit()
     case 'detail':return detail(+v)

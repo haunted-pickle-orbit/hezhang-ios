@@ -90,7 +90,7 @@ async function commitInbox(){
   const before=pending
   const handled=new Set([...selected,...ignored])
   pending=pending.filter(d=>!handled.has(d.uid))
-  if(selected.length){month=nowMonth();reset()}
+  if(selected.length){month=months(next.rows.filter(r=>r.batch===next.history[0].id))[0]||month;reset()}
   try{
     await save(next,'已记 '+selected.length+' 笔'+(ignored.length?'，忽略 '+ignored.length+' 笔重复草稿':''),'list',true)
   }catch(err){pending=before;throw err}

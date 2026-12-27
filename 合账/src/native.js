@@ -78,7 +78,6 @@ async function nativeHome(){
     initial=data
     saved=checked
     reloadDrafts()
-    month=latest(book().rows)||now().slice(0,7)
     note='已刷新，待核对 '+pending().length+' 份'
   }
   async function choose(title,message,labels,cancel='返回'){
@@ -88,6 +87,71 @@ async function nativeHome(){
     for(const text of labels)menu.addAction(text)
     menu.addCancelAction(cancel)
     return await menu.presentSheet()
+  }
+  // 与账单解析器支持的年份一致。按年月序号移动，避免 31 日跳过短月。
+  const firstYear=1900,lastYear=2199
+  const thisMonth=()=>now().slice(0,7)
+  function adjacent(step){
+    const index=Number(month.slice(0,4))*12+Number(month.slice(5))-1+step
+    const year=Math.floor(index/12)
+    return year>=firstYear&&year<=lastYear?year+'-'+pad(index%12+1):''
+  }
+  async function selectCalendar(used){
+    const year=Math.min(lastYear,Math.max(firstYear,Number(month.slice(0,4))))
+    const end=Math.min(lastYear,Math.max(firstYear+8,year+4))
+    const years=Array.from({length:9},(_,i)=>end-i)
+    const n=await choose('选择年份','当前 '+month,[...years.map(y=>y+' 年'),'输入其他年份'])
+    if(n<0)return
+    let y=years[n]
+    if(y===undefined){
+      const a=new Alert()
+      a.title='输入年份'
+      a.message=firstYear+' 至 '+lastYear+' 年'
+      const field=a.addTextField('四位年份','')
+      if(field&&typeof field.setNumberPadKeyboard==='function')field.setNumberPadKeyboard()
+      a.addAction('选择月份')
+      a.addCancelAction('取消')
+      if(await a.presentAlert()!==0)return
+      const value=a.textFieldValue(0).trim()
+      if(!/^\d{4}$/.test(value)||+value<firstYear||+value>lastYear){
+        note='请输入 '+firstYear+' 至 '+lastYear+' 年'
+        return
+      }
+      y=Number(value)
+    }
+    const months=Array.from({length:12},(_,i)=>y+'-'+pad(i+1))
+    const labels=months.map((m,i)=>(i+1)+' 月'+(used.has(m)?' · '+used.get(m)+' 笔':''))
+    const selected=await choose(y+' 年','选择月份',labels)
+    if(months[selected])month=months[selected]
+  }
+  async function switchMonth(rows,refund){
+    const used=new Map()
+    for(const r of rows){
+      const m=r.date.slice(0,7)
+      used.set(m,(used.get(m)||0)+1)
+    }
+    const history=[...used.keys()].sort().reverse()
+    let start=0
+    for(;;){
+      const choices=[]
+      const add=(label,value)=>choices.push({label,value})
+      const prev=adjacent(-1),next=adjacent(1)
+      if(prev)add('上个月 · '+prev,prev)
+      if(next)add('下个月 · '+next,next)
+      add('回到本月',thisMonth())
+      add('选择年份','year')
+      for(const m of history.slice(start,start+8))add(m,m)
+      if(start>0)add('较新的账单月份','newer')
+      if(start+8<history.length)add('更早的账单月份','older')
+      const selected=await choose('切换月份',month+' · 退款 '+money(refund)+' 已抵扣',choices.map(c=>c.label))
+      if(!choices[selected])return
+      const target=choices[selected].value
+      if(target==='year')return selectCalendar(used)
+      if(target==='older'){start+=8;continue}
+      if(target==='newer'){start-=8;continue}
+      month=target
+      return
+    }
   }
   const when=r=>r.date.endsWith(' 00:00:00')?r.date.slice(0,10):r.date
   // 旧草稿、待确认的单笔和整屏列表都走同一个原生弹窗，不依赖网页或表格点击回调。
@@ -247,11 +311,8 @@ async function nativeHome(){
       if(selected?.length)await importBills(selected)
     })
     item('刷新账本',refresh)
-    item('切换月份',async()=>{
-      const months=[...new Set([now().slice(0,7),...b.rows.map(r=>r.date.slice(0,7))])].sort().reverse()
-      const n=await choose('切换月份','本月退款 '+money(sums.refund)+'，已从支出中扣除。',months)
-      if(n>=0)month=months[n]
-    })
+    item('切换月份',()=>switchMonth(b.rows,sums.refund))
+    if(month!==thisMonth())item('回到本月',()=>{month=thisMonth()})
     item('完整界面 · 统计与设置',()=>fullBook())
     item('导出本机备份',()=>DocumentPicker.exportString(JSON.stringify(b),'合账备份-'+now().slice(0,10)+'.json'))
     const message=['净支出 '+money(sums.net)+'    收入 '+money(sums.income)+'    '+rows.length+' 笔',
