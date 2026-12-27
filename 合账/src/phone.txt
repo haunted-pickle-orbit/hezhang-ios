@@ -79,8 +79,10 @@ async function launch(){
         }
       }
       if(result.status==='balanceHint'){
-        if(!result.duplicate)persist(JSON.stringify(result.book))
-        msg='余额 '+amount(result.cents)+'，还缺账户名。打开合账点「选择余额账户」即可。'
+        if(result.book!==book)persist(JSON.stringify(result.book))
+        msg=result.suggested?'可能是'+Accounts.label(result.suggested)+' '+amount(result.cents)+'，请在合账确认余额。':
+          '余额 '+amount(result.cents)+'，还缺账户名。打开合账点「选择余额账户」即可。'
+        if(result.updates.length)msg+='\n已更新 '+result.updates.map(r=>Accounts.label(r.funding)+' '+amount(r.cents)).join('、')
       }
       else if(result.status==='balances'){
         if(result.updates.length&&!result.preview)persist(JSON.stringify(result.book))

@@ -102,7 +102,7 @@
       const first=sorted[0],last=old.get(f)
       const top=sorted.filter(r=>r.date===first.date)
       const conflict=new Set(top.map(r=>r.cents)).size>1
-      const unclear=first.date>stamp(now)||first.date===last?.date||
+      const unclear=!!first.needsReview||first.date>stamp(now)||first.date===last?.date||
         first.timePrecision==='estimated'&&(!first.trustedTime&&(!!last||group.length>1))
       if(conflict||unclear||book.smartCapture===false)review.push(...sorted)
       else{auto.push(first);skipped+=sorted.length-1}
@@ -132,21 +132,26 @@
   }
   function live(book,text,now=new Date()){
     const parsed=Balances.parse(text,now,true)
-    if(!parsed)return null
-    const hint=parsed.items.find(r=>!r.funding)
-    if(hint&&hint.date<=stamp(now)){
-      const {date,cents,timePrecision}=hint
-      const pending=book.balanceHints||[]
-      const same=pending.some(r=>r.cents===cents&&(r.date===date||timePrecision==='estimated'&&r.date.slice(0,16)===date.slice(0,16)))
-      const next=same?book:BookSchema.validate({...book,balanceHints:[...pending,{date,cents,timePrecision}]})
-      return {status:'balanceHint',book:next,cents,duplicate:same}
+    if(!parsed){
+      if(Balances.isAccountScreen(text))throw Error('已识别到账户页，请显示余额后再试。')
+      return null
     }
-    const items=parsed.items.filter(r=>cashKey(r.funding))
-    const single=items.filter(r=>items.filter(x=>cashKey(x.funding)===cashKey(r.funding)).length===1)
+    const items=parsed.items.filter(r=>cashKey(r.funding)&&!r.needsReview)
+    const single=items.filter(r=>parsed.items.filter(x=>cashKey(x.funding)===cashKey(r.funding)).length===1)
     const result=apply(book,single,now)
-    result.skipped+=(parsed.skipped||0)+parsed.items.length-single.length
     const preview=book.smartCapture===false
+    const hint=parsed.items.find(r=>(!r.funding||r.needsReview)&&r.date<=stamp(now))
+    if(hint){
+      const {date,cents,timePrecision}=hint
+      const suggested=cashKey(hint.funding)
+      const pending=book.balanceHints||[]
+      const same=pending.some(r=>(r.suggested||'')===suggested&&r.cents===cents&&(r.date===date||timePrecision==='estimated'&&r.date.slice(0,16)===date.slice(0,16)))
+      const base=preview?book:result.book
+      const next=same?base:BookSchema.validate({...base,balanceHints:[...pending,{date,cents,timePrecision,...(suggested?{suggested}:{})}]})
+      return {status:'balanceHint',book:next,cents,suggested,duplicate:same,updates:preview?[]:result.updates}
+    }
+    result.skipped+=(parsed.skipped||0)+parsed.items.length-single.length
     return {...result,status:'balances',preview,report:report(result.book,now),book:preview?book:result.book}
   }
-  globalThis.Accounts=Object.freeze({common,all,key,cashKey,label,validSet,validHint:x=>valid({...x,funding:'零钱'}),report,summary,apply,plan,syncAfter,detach,live,stamp})
+  globalThis.Accounts=Object.freeze({common,all,key,cashKey,label,validSet,validHint:x=>valid({...x,funding:x?.suggested??'零钱'}),report,summary,apply,plan,syncAfter,detach,live,stamp})
 })()

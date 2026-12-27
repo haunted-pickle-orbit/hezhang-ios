@@ -387,6 +387,10 @@ input.photoPick:checked:after,input.include:checked:after,.pickdraft:checked:aft
 .walletScan{display:flex;align-items:center;justify-content:center;gap:9px;margin:12px 0}
 .balanceManual summary{padding:14px 0;color:var(--brand);font-weight:550}
 .balanceManual{margin:8px 0}
+.balanceResult{margin:6px 0 18px;padding:3px 16px;background:var(--wash);border-radius:20px}
+.balanceResult>div{display:flex;align-items:center;gap:10px;min-height:48px;font-size:15px}
+.balanceResult>div+div{border-top:1px solid var(--line)}
+.balanceResult b{margin-left:auto;font-weight:600;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 </style>
 </head>
 <body>
@@ -2193,7 +2197,7 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
       const first=sorted[0],last=old.get(f)
       const top=sorted.filter(r=>r.date===first.date)
       const conflict=new Set(top.map(r=>r.cents)).size>1
-      const unclear=first.date>stamp(now)||first.date===last?.date||
+      const unclear=!!first.needsReview||first.date>stamp(now)||first.date===last?.date||
         first.timePrecision==='estimated'&&(!first.trustedTime&&(!!last||group.length>1))
       if(conflict||unclear||book.smartCapture===false)review.push(...sorted)
       else{auto.push(first);skipped+=sorted.length-1}
@@ -2223,23 +2227,28 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
   }
   function live(book,text,now=new Date()){
     const parsed=Balances.parse(text,now,true)
-    if(!parsed)return null
-    const hint=parsed.items.find(r=>!r.funding)
-    if(hint&&hint.date<=stamp(now)){
-      const {date,cents,timePrecision}=hint
-      const pending=book.balanceHints||[]
-      const same=pending.some(r=>r.cents===cents&&(r.date===date||timePrecision==='estimated'&&r.date.slice(0,16)===date.slice(0,16)))
-      const next=same?book:BookSchema.validate({...book,balanceHints:[...pending,{date,cents,timePrecision}]})
-      return {status:'balanceHint',book:next,cents,duplicate:same}
+    if(!parsed){
+      if(Balances.isAccountScreen(text))throw Error('已识别到账户页，请显示余额后再试。')
+      return null
     }
-    const items=parsed.items.filter(r=>cashKey(r.funding))
-    const single=items.filter(r=>items.filter(x=>cashKey(x.funding)===cashKey(r.funding)).length===1)
+    const items=parsed.items.filter(r=>cashKey(r.funding)&&!r.needsReview)
+    const single=items.filter(r=>parsed.items.filter(x=>cashKey(x.funding)===cashKey(r.funding)).length===1)
     const result=apply(book,single,now)
-    result.skipped+=(parsed.skipped||0)+parsed.items.length-single.length
     const preview=book.smartCapture===false
+    const hint=parsed.items.find(r=>(!r.funding||r.needsReview)&&r.date<=stamp(now))
+    if(hint){
+      const {date,cents,timePrecision}=hint
+      const suggested=cashKey(hint.funding)
+      const pending=book.balanceHints||[]
+      const same=pending.some(r=>(r.suggested||'')===suggested&&r.cents===cents&&(r.date===date||timePrecision==='estimated'&&r.date.slice(0,16)===date.slice(0,16)))
+      const base=preview?book:result.book
+      const next=same?base:BookSchema.validate({...base,balanceHints:[...pending,{date,cents,timePrecision,...(suggested?{suggested}:{})}]})
+      return {status:'balanceHint',book:next,cents,suggested,duplicate:same,updates:preview?[]:result.updates}
+    }
+    result.skipped+=(parsed.skipped||0)+parsed.items.length-single.length
     return {...result,status:'balances',preview,report:report(result.book,now),book:preview?book:result.book}
   }
-  globalThis.Accounts=Object.freeze({common,all,key,cashKey,label,validSet,validHint:x=>valid({...x,funding:'零钱'}),report,summary,apply,plan,syncAfter,detach,live,stamp})
+  globalThis.Accounts=Object.freeze({common,all,key,cashKey,label,validSet,validHint:x=>valid({...x,funding:x?.suggested??'零钱'}),report,summary,apply,plan,syncAfter,detach,live,stamp})
 })()
 
 ;
@@ -2274,7 +2283,7 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
 
   // OCR 有时把固定标题和金额小数部分切成多行。只拼已知词、标点和单位，绝不把相邻两串数字连成金额。
   const splitWords = new RegExp([
-    '零钱通','零钱','余额宝','余额','支付宝','工商银行','农业银行','金穗借记卡','工银灵通卡',
+    '收付款','钱包','我的零钱','零钱通','零钱','余额宝','余额','支付宝','工商银行','农业银行','金穗借记卡','工银灵通卡',
     '牡丹灵通卡','借记卡','储蓄卡','人民币','可用','账户','活期','总金额','持有金额','昨日收益'
   ].map(word=>word.split('').join('\\n?')).join('|'),'g')
   function ocrLines(normalized) {
@@ -2283,22 +2292,30 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
     return packed.replace(splitWords,v=>v.replace(/\n/g,''))
       .replace(/^(中国)\n(?=(?:农业|工商)银行)/gm,'$1')
       .replace(/^((?:人民币)?(?:账户|帐户|可用|活期|当前|活期存款|可用资金|银行卡|存款))\n(?=余额)/gm,'$1')
+      .replace(/(\d)。(?!\d{3})(?=\d{1,2}(?:元|[^\d]|$))/gm,'$1.')
       .replace(/(\d)\n(?=\.\d{1,2}(?:元)?$)/gm,'$1')
       .replace(/(\d[.,])\n(?=\d)/g,'$1')
       .replace(/(\d)\n(?=,\d{3}(?:[.,]|元?$))/gm,'$1')
       .replace(/(\d)\n元$/gm,'$1元')
-      .split('\n')
+      // 一行里有多项时，只在已知的菜单或下一项字段前断开，保留“总余额”“贷款余额”等限定词。
+      .replace(/([\d元])[>›»〉》→|·]*(?=零钱通|余额宝|银行卡|信用卡|贷款|花呗|借呗|白条|理财通|金融理财|生活服务|城市服务|腾讯公益|(?:微信)?支付分|账单|零钱明细|余额明细|明细|查看明细|更多|转账|转入|转出|汇款|充值|提现|交易记录|交易明细|收支明细|查询明细|昨日收益|总资产|账户余额|可用余额|账户管理|账户详情|卡管理|存款产品|我的积分|绑定银行卡|开通|去看看|广告|立即领取|领红包|领券|绑卡|优惠券|权益|常用功能|我的服务|全部服务|人民币余额|(?:中国)?(?:农业|工商)银行)/g,'$1\n')
+      .replace(/((?:总资产|资产总额|银行卡|余额宝|总金额|余额|零钱通)[(元):¥\d,.]+)[>›»〉》→|·]*(?=余额(?!宝))/g,'$1\n')
+      .replace(/^(支付宝)(?=我的|账单|总资产|资产总额|银行卡|账户总览)/gm,'$1\n')
+      .replace(/^(?:首页|服务|我的账户|我的银行卡|账户详情|银行卡详情|账户总览|账户查询|账户管理|我的钱包|我的资产|我的)(?=(?:中国)?(?:农业|工商)银行|我的零钱|(?:人民币)?(?:活期)?(?:账户|可用)?余额|储蓄卡|借记卡|余额宝)/gm,'')
+      .replace(/^(?:微信支付|微信)?钱包(?=零钱|我的零钱)/gm,'')
+      .replace(/^(?:我的)?(零钱|余额)(?:\1明细|查看明细|明细)(?=[(¥:\d])/gm,'$1')
+      .split('\n').filter(Boolean)
   }
 
   // 先识别交易页。付款详情中的“剩余余额”和动账通知不能抢占已有识别流程。
-  const transaction = /支付成功|已支付|付款成功|交易成功|扣款成功|收款成功|转账成功|充值成功|提现成功|到账通知|动账|账户变动|余额变动|收支通知|交易通知|消费通知|付款通知|交易提醒|短信通知|快捷支付|交易详情|账单详情|支付详情|账单列表|全部账单|全部交易|交易记录|交易时间|支付时间|付款时间|交易单号|交易对方|付款方式|支付方式|收款方|付款金额|实付|收款金额|退款成功|支付失败|付款失败|交易失败|待付款|已到账|收到转账|向.+付款|使用[^\n]{1,30}(?:支付|付款)|(?:支出|收入|转入|转出|消费|扣款|存入|入账|取款|到账|支付|付款|收款|退款)(?:金额|人民币)?[:¥]?\d+(?:[.,]\d+)?元?/
+  const transaction = /支付成功|已支付|付款成功|交易成功|扣款成功|收款成功|转账成功|充值成功|提现成功|到账通知|入账通知|动账|账户变动|余额变动|收支通知|交易通知|消费通知|付款通知|交易提醒|短信通知|快捷支付|交易详情|账单详情|支付详情|账单列表|全部账单|全部交易|交易时间|支付时间|付款时间|交易单号|交易对方|付款方式|支付方式|收款方|付款金额|实付|收款金额|退款成功|支付失败|付款失败|交易失败|交易关闭|交易状态|退款中|待付款|已到账|收到转账|向.{1,36}付款|使用.{1,30}(?:支付|付款)|(?:支出|收入|转入|转出|消费|扣款|存入|入账|取款|到账|支付|付款|收款|退款)(?:金额|人民币)?[:¥]?\d+(?:[.,]\d+)?元?/
   const forbidden = /信用卡|贷记卡|贷记账户|还款|授信|花呗|借呗|白条|贷款|信贷|额度|负债|应还|欠款|分期|透支|外币|美元|港币|港元|欧元|日元|英镑|USD|HKD|EUR|GBP|JPY|[$€£]/i
   const excluded = /总资产|资产总额|资产合计|总余额|合计|总计|总市值|总负债|收益|利息|年化|利率|积分|优惠|原价|优惠券|红包|手续费|限额|冻结|理财产品|基金市值|累计|笔数|已用|剩余次数/
-  const balance = /^(?:人民币)?(?:活期(?:存款)?|银行卡|储蓄卡|借记卡)?(?:账户|帐户|卡内|卡片|当前|存款|账面|可用|可取|可支取|账户可用|帐户可用|实时|可使用|可用资金)?余额/
+  const balance = /^(?:人民币)?(?:活期(?:存款)?|银行卡|储蓄卡|借记卡)?(?:账户|帐户|卡内|卡片|卡|当前|存款|账面|可用|可取|可支取|账户可用|帐户可用|实时|可使用|可用资金)?余额/
   const debit = /(?:储蓄卡|借记卡|工银灵通卡|牡丹灵通卡|金穗借记卡)/
   const promo = /红包|立减|领券|领钱|可领|领取|去领|福利|满减|优惠|专享|活动价|首充|开通送|新客|新人|奖励|彩金|抽奖|消费券|代金券|体验金|最高可得|限时|广告/
   const nav = /^(?:明细|零钱明细|余额明细|零钱通明细|余额宝明细|查看明细|收支明细)$/
-  const cashDeposit = /^(?:人民币活期(?:存款)?|活期(?:存款)?(?:人民币)?)(?=[:(¥\d]|$)/
+  const cashDeposit = /^(?:(?:人民币)?(?:活期)?可用金额|人民币活期(?:存款)?|活期(?:存款)?(?:人民币)?)(?=[:(¥\d]|$)/
   // 没有标签的两串金额可能是 OCR 按列读出的两个账户，也可能丢失了小数点，不能只取前半截。
   const ambiguousTail = s => money(s,true)!=null || /^[.,]\d/.test(s) ||
     /^(?:新人|新人专享|现金|专享|福利|开通|支付|消费)?(?:红包|代金券|消费券|体验金|立减金)$/.test(s)
@@ -2306,41 +2323,96 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
     if (/^金穗借记卡/.test(s)) return {bank:'农业银行',rest:s}
     if (/^(?:工银|牡丹)灵通卡/.test(s)) return {bank:'工商银行',rest:s}
     const cleaned = s.replace(/^(?:ABC|ICBC)(?=中国)/i,'')
+      .replace(/^((?:中国)?(?:农行|工行|农业银行|工商银行))(?:掌上银行|手机银行|网上银行|掌银)/,'$1')
     const first = cleaned.match(/^([\u3400-\u9fff]{1,12}?银行(?:股份有限公司)?|(?:中国)?[农工建招中交]行|邮储|ABC|ICBC|CCB|BOC|CMB|PSBC)/i)
     if (!first) return null
     const bank = Ledger.bankOf(Ledger.fundingOf(first[1]))
     return {bank,rest:cleaned.slice(first[0].length).replace(/^(?:掌上银行|手机银行|网上银行|ABC|ICBC)/i,'')}
   }
 
-  function parse(text,now=new Date(),allowUnknown=false) {
+  const servicePair = /收付款[|·>›»〉》→/]*钱包/
+  const serviceMenu = /金融理财|生活服务|城市服务|腾讯公益|理财通|微信服务/
+  // 横排功能栏不改变当前卡片。独立“信用卡”“贷款”标题仍然切断借记账户归属。
+  const accountMenu = /^(?:扫一扫|转账|汇款|存款|理财通?|贷款|信用卡(?:还款)?|银行卡|基金|保险|生活缴费|养老金|账户管理|我的账户|更多|全部|首页|生活|我的|收付款|支付分|亲属卡|保障|客服|服务|交易记录|快捷支付)+$/
+  const mixedMenu = s=>/信用卡|贷款/.test(s)&&/转账|理财|存款|基金|生活缴费|收付款/.test(s)&&accountMenu.test(s)
+  function prepare(text) {
     if (typeof text!=='string'||!text.trim()||text.length>40000) return null
     const normalized = text.normalize('NFKC').replace(/[\u200b-\u200f\ufeff]/g,'')
       .replace(/\r\n?/g,'\n').replace(/零[ \t]*钱(?:[ \t]*通)?|余[ \t]*额[ \t]*宝/g,m=>m.replace(/\s/g,''))
-      .replace(/[\t ]+(?=(?:微信)?零钱通?|支付宝余额|余额宝|(?:中国)?(?:工商|农业|建设|招商|交通)银行|(?:昨日|累计)收益|(?:信用卡|贷款|花呗|借呗|可用额度))/g,'\n')
+      .replace(/[\t ]+(?=(?:微信)?零钱通?|支付宝余额|余额宝|(?:中国)?(?:工商|农业|建设|招商|交通)银行|(?:昨日|累计)收益|(?:花呗|借呗|可用额度))/g,'\n')
       .replace(/([\d元])[\t ]+(?=(?:账户|可用)?余额|(?:储蓄卡|借记卡)[(])/g,'$1\n')
-    const lines = ocrLines(normalized)
+    return ocrLines(normalized)
+  }
+  function transactionPage(lines) {
     const body = lines.join('\n'), compact = lines.join('')
-    if (!/零钱|余额|储蓄卡|借记卡|灵通卡/.test(compact)) return null
-    if (transaction.test(compact) ||
+    // 银行首页的“交易记录”是入口。只有已显示账户且没有逐笔日期时才允许按入口解释。
+    const heading=compact.split('交易记录',1)[0]
+    const bankMenu=/银行|农行|工行|灵通卡|借记卡|储蓄卡/.test(heading) && /余额|我的账户|账户总览|人民币活期/.test(heading) &&
+      !/(?:今天|昨天|前天|\d{1,2}[月/-]\d{1,2}日?)\d{1,2}:\d\d/.test(compact)
+    const content=bankMenu&&compact.includes('快捷支付')?lines.filter(s=>!s.includes('快捷支付')||!accountMenu.test(s)).join(''):compact
+    return transaction.test(content) ||
+        /交易记录/.test(compact)&&!bankMenu ||
         /交易后余额|交易摘要|交易金额|订单号|商户单号|消费详情|扣款账户|扣款方式|到账金额|入账金额|收钱成功|收款到账|已扣款|已付款|已收款|已转账|资金变动|退款到账|申请退款|退款详情|退回方式|退款去向|收单机构|收单银行|支付凭证|余额变更|收支记录|本月支出|本月收入|提现金额|充值金额|支付给|转账详情|转账金额/.test(compact) ||
         /^(?:收入|支出|付款|退款|收款通知|支付通知|资金变动通知|银行通知|余额通知|账单明细)(?:[:\n]|$)/m.test(body) ||
         /^(?:交易明细|收支明细)(?:[:\n]|$)/.test(body) ||
-        lines.some((line,i)=>/(?:^|[^\d])(?:[+−-]¥?|¥[+−-])\d+[.,]\d{1,2}(?:元)?$/.test(line) &&
-          !excluded.test(line) && !excluded.test(lines[i-1]||''))) return null
+        lines.some((line,i)=>/(?:^|[^\d]|\d:\d\d)(?:[+−-]¥?|¥[+−-])\d+(?:[.,]\d{1,2}|元)/.test(line) &&
+          !excluded.test(line) && !excluded.test(lines[i-1]||''))
+  }
+  function isTransactionScreen(text) {
+    const lines=prepare(text)
+    return !!lines&&transactionPage(lines)
+  }
+  function isAccountScreen(text) {
+    const lines=prepare(text)
+    if(!lines||transactionPage(lines))return false
+    const compact=lines.join('')
+    return servicePair.test(compact) || /我的零钱|零钱通|微信零钱|微信钱包|余额宝|账户总览|我的账户|我的银行卡|银行卡详情|账户详情|总资产|资产总额/.test(compact) ||
+      lines.some(s=>/^(?:微信(?:支付)?|支付宝|我的)?(?:钱包|零钱|(?:人民币)?(?:账户|帐户|可用|活期|存款)?余额)(?=明细|余额|人民币|[¥:(\d*#]|$)/.test(s)) ||
+      /银行|储蓄卡|借记卡|灵通卡|农行|工行/.test(compact)&&/余额|人民币活期|可用额度|可用金额/.test(compact)
+  }
+  function serviceBalance(lines,time,allowUnknown) {
+    const compact=lines.join(''),body=lines.join('\n')
+    if(/支付宝|余额宝|(?:农业|工商)银行|农行掌银|工行手机银行/.test(compact))return null
+    const pair=servicePair.test(compact),menu=serviceMenu.test(compact)
+    const title=pair ? /收付款[\s|·>›»〉》→/]*钱包/ : /(?:^|\n)(?:微信(?:支付)?)?钱包/
+    const m=body.match(title)
+    if(!m)return null
+    // 钱包数字只从按钮下方或同一行读取，遇到新栏目、广告、贷款金额时立即停止。
+    const nearby=body.slice(m.index+m[0].length).replace(/^[\s:>›»〉》→|·]*/,'').split('\n',3)
+    let part=nearby.shift()||''
+    if(unit.test(part)&&!part.replace(unit,''))part+=nearby.shift()||''
+    const cents=money(part.replace(/^\((?:元|人民币)\)/,''),false)
+    if(cents===null||ambiguousTail(nearby[0]||''))return null
+    const wx=menu||/微信/.test(compact)
+    if(!wx&&!pair&&!allowUnknown)return null
+    const item={funding:wx||pair?'零钱':'',cents,...time}
+    if(!pair||!wx)item.needsReview=true
+    return {items:[item],skipped:0}
+  }
+
+  function parse(text,now=new Date(),allowUnknown=false) {
+    const lines=prepare(text)
+    if (!lines) return null
+    const compact = lines.join('')
+    if (!/零钱|钱包|余额|储蓄卡|借记卡|灵通卡|可用金额/.test(compact)||transactionPage(lines)) return null
     const privacy = compact.replace(/20\d\d[年./-]\d\d?[月./-]\d\d?日?\d\d?:\d\d(?::\d\d)?/g,'')
     if (/验证码|校验码|动态口令|支付密码|登录密码|取款密码|安全码|身份证|密码验证|OTP|CVV|CVC|[\w.+-]+@[\w.-]+\.\w+/i.test(privacy) ||
         /\d{11,}/.test(privacy.replace(/[-‐‑–—]/g,''))) {
       throw Error('发现敏感信息。请遮住完整号码和验证信息，只保留账户类型及余额。')
     }
-    // 余额宝广告或“转入余额宝”按钮本身不能把一张未知账户的截图认作支付宝余额。
-    const ali = lines.some(s=>!promo.test(s)&&/^(?:支付宝(?:账户|我的|钱包|余额|$)|(?:我的)?余额宝(?=余额|总金额|金额|可用|人民币|[(:¥\d*#]|$))/.test(s))
     const controls = /充值/.test(compact)&&/提现/.test(compact)
+    // 无平台标题时，余额页、充提按钮和余额宝入口三者都要有。单独的入口或广告不能决定归属。
+    const aliTools = controls&&!/微信|零钱|银行(?!卡)|储蓄卡|借记卡/.test(compact)&&
+      lines.some(s=>/^余额(?:明细|\(元\))?$/.test(s))&&lines.some(s=>/^(?:转入余额宝|余额宝自动转入)(?:[>›]|未开启|已开启|$)/.test(s)&&!promo.test(s))
+    const ali = aliTools||lines.some(s=>!promo.test(s)&&/^(?:支付宝(?:账户|我的|钱包|余额|$)|(?:我的)?余额宝(?=余额|总金额|金额|可用|人民币|[(:¥\d*#]|$))/.test(s))
     const time = snapshotTime(lines,now), items=[]
+    const home = compact.includes('钱包') && serviceBalance(lines,time,allowUnknown)
+    if(home)return home
     let account=null, bank='', pageBank='', blocked=false, skipped=0, identified=false
     function finish() {
       if (account?.seen) {
         if (account.amount==null||account.ambiguous) skipped++
-        else items.push({funding:account.funding,cents:account.amount,...time})
+        else items.push({funding:account.funding,cents:account.amount,...time,...(account.review?{needsReview:true}:{})})
       }
       account=null
     }
@@ -2361,6 +2433,7 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
         account.rank=rank
         account.amount=cents
         account.ambiguous=false
+        if(rank===3)account.review=false
       }
       if (unclear) account.ambiguous=true
     }
@@ -2368,6 +2441,7 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
       const line=lines[i]
       const pending=account?.expect||0
       if (account) account.expect=0
+      if (mixedMenu(line)||/^(?:掌上银行|手机银行|网上银行|掌银)$/.test(line)) continue
       if (forbidden.test(line)||promo.test(line)) { finish(); bank=''; blocked=true; continue }
       if (excluded.test(line)) continue
       if (nav.test(line)||controls&&/^(?:充值|提现|充值提现|提现充值)$/.test(line)) {
@@ -2384,7 +2458,8 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
         .replace(/\(#\)/g,'#')
       const wallet=s.match(/^(?:微信支付|微信钱包|微信|支付宝|我的)?(零钱通|零钱|余额宝)(?=余额|总金额|持有金额|金额|可用|人民币|[(:¥\d*#]|$)/)
       const subBalance=account?.funding==='余额宝'&&(/^(?:账户|可用)余额/.test(s)||account.amount==null&&s.startsWith('余额'))
-      const alipay=ali&&((!bank&&!blocked)||s.startsWith('支付宝'))&&!subBalance&&
+      const ownBalance=blocked&&!pageBank&&/^余额(?!宝)/.test(s)&&/可用额度[:¥\d.]+/.test(lines[i-1]||'')
+      const alipay=ali&&((!bank&&!blocked)||ownBalance||s.startsWith('支付宝'))&&!subBalance&&
         /^(?:支付宝|我的)?(?:账户|可用)?余额(?=人民币|[(:¥\d*#]|$)/.test(s)
       if (wallet||alipay) {
         const name=wallet?wallet[1]:'余额'
@@ -2401,7 +2476,7 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
         finish()
         bank=pageBank=head.bank
         if (!bank) continue
-        s=head.rest
+        s=head.rest.replace(/^(?:掌银|我的账户|账户详情|我的银行卡|银行卡详情|账户查询|账户总览|账户管理|我的卡)+/,'')
         start(bank,true)
       }
       const card=debit.test(s), masked=s.includes('#')&&!/余额.*#/.test(s)
@@ -2410,13 +2485,17 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
         if (!account||account.amount!=null||(masked&&account.masked)) start(bank,true)
         if (card) account.funding=bank+'储蓄卡'
         if (masked) account.masked=true
-        s=s.replace(debit,'').replace(/#|\([IⅠⅡⅢ一二三]+类(?:户|账户|卡)?\)/g,'').replace(/^[:·-]/,'')
+        s=s.replace(debit,'').replace(/#|\(?[IⅠⅡⅢ一二三123]+类(?:户|账户|卡)?\)?/g,'').replace(/^[:·-]/,'')
       }
       if (!account) continue
-      const label=s.match(balance)||(account.isBank
+      // “可用金额”也用于信用产品。只有明确是银行的账户页才预填，缺借记卡证据须核对。
+      const hint=account.isBank&&!account.masked&&!account.funding.endsWith('储蓄卡')&&
+        /我的账户|账户详情|账户总览/.test(compact)&&!/信用卡|授信|贷记|额度|借款|贷款|透支/.test(compact)&&s.match(/^(?:人民币)?可用金额/)
+      const label=s.match(balance)||hint||(account.isBank
         ? (account.masked||account.funding.endsWith('储蓄卡'))&&s.match(cashDeposit)
         : s.match(/^(?:总金额|可用金额|持有金额|金额(?=\(元\)))/))
       if (label) {
+        if (hint && account.rank<3) account.review=true
         accept(s.slice(label[0].length).replace(/^:/,''),/可用|可取|可支取/.test(label[0])?2:3,i)
       } else if (pending&&!head&&!card&&!masked) {
         accept(s,pending,i)
@@ -2450,7 +2529,7 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
     }
     return identified ? {items,skipped} : null
   }
-  globalThis.Balances=Object.freeze({parse})
+  globalThis.Balances=Object.freeze({parse,isAccountScreen,isTransactionScreen})
 })()
 
 ;
@@ -3231,6 +3310,7 @@ globalThis.BookSchema={fresh,validate,validDate,category,customize}
 
   function parse(text, now = new Date(), meta = null) {
     const s = Ledger.cleanPromos(normalize(text))
+    if(Balances.isAccountScreen(s))throw Error('这是账户页，请识别余额。')
     const base = new Date(now.getFullYear(), now.getMonth(), now.getDate())
     const relative = new Set()
     // 相册中的「今天」相对于截图日期。这里只给出候选日期，交给用户确认。
@@ -3630,24 +3710,96 @@ window.BookStore={validate, read,write,download,fresh,post,adopt:n=>{revision=n}
     }
     return found.sort((a,b)=>a.cy-b.cy).slice(0,128)
   }
-  async function readLine(src,box){
+  async function readLine(src,box,enhanced){
     const {x,y,w,h}=box,width=Math.min(1024,Math.max(12,Math.ceil(48*w/h)))
     const ctx=canvas(width,48)
-    ctx.drawImage(src,x,y,w,h,0,0,width,48)
-    const out=await run(runtime.rec,tensor(ctx,Math.max(320,width),false))
-    const f=out.data,n=out.dims.at(-1)
-    let last=-1,total=0,count=0,text=''
-    for(let start=0;start<f.length;start+=n){
-      let top=0
-      for(let j=1;j<n;j++)if(f[top+start]<f[j+start])top=j
-      if(top&&top!==last){text+=runtime.keys[top]||'';total+=f[top+start];count++}
-      last=top
-    }
-    out.dispose?.()
-    ctx.canvas.width=0
-    return count&&total/count>=.58?text.trim():''
+    let out
+    try{
+      ctx.drawImage(src,x,y,w,h,0,0,width,48)
+      out=await run(runtime.rec,tensor(ctx,Math.max(320,width),false))
+      const f=out.data,n=out.dims.at(-1)
+      let last=-1,total=0,count=0,text='',weakNumber=false
+      for(let start=0;start<f.length;start+=n){
+        let top=0
+        for(let j=1;j<n;j++)if(f[top+start]<f[j+start])top=j
+        if(top&&top!==last){
+          const char=runtime.keys[top]||'',score=f[top+start]
+          if(enhanced&&/[0-9０-９.,，．]/.test(char)&&score<.55)weakNumber=true
+          text+=char;total+=score;count++
+        }
+        last=top
+      }
+      // 保留同框的账户名、交易状态等字样，但不补猜低置信的数字或小数点。
+      if(enhanced&&/[0-9０-９]/.test(text)&&(weakNumber||total/count<.75))
+        return text.replace(/[0-9０-９.,，．]+/g,'□').trim()
+      return count&&total/count>=.58?text.trim():''
+    }finally{out?.dispose?.();ctx.canvas.width=0}
   }
-  async function read(file,stopped=()=>false){
+  // 同屏常有浅底黑字与深色卡片白字。每个小区取最常见的底色，按文字与底色
+  // 的通道差提亮背景。不做二值化，保留小数点和抗锯齿边缘。
+  function contrast(ctx){
+    const {width:w,height:h}=ctx.canvas,image=ctx.getImageData(0,0,w,h),data=image.data
+    const hist=new Uint16Array(32)
+    for(let y=0;y<h;y+=32)for(let x=0;x<w;x+=32){
+      hist.fill(0)
+      let peak=0,bg=0
+      for(let j=y;j<y+32;j++)for(let i=(j*w+x)*4,end=i+128;i<end;i+=4){
+        const bin=(data[i]+2*data[i+1]+data[i+2])>>5
+        if(++hist[bin]>peak){peak=hist[bin];bg=i}
+      }
+      const r=data[bg],g=data[bg+1],b=data[bg+2]
+      for(let j=y;j<y+32;j++)for(let i=(j*w+x)*4,end=i+128;i<end;i+=4){
+        const diff=Math.max(Math.abs(data[i]-r),Math.abs(data[i+1]-g),Math.abs(data[i+2]-b))
+        data[i]=data[i+1]=data[i+2]=255-Math.max(0,diff-4)*1.7
+      }
+    }
+    ctx.putImageData(image,0,0)
+  }
+  async function detect(ctx,src){
+    const mask=await run(runtime.det,tensor(ctx,ctx.canvas.width,true))
+    try{return rectangles(mask,src)}finally{mask.dispose?.()}
+  }
+  async function readBoxes(src,boxes,stopped,lines,enhanced=false,offset=0){
+    for(const box of boxes){
+      if(stopped())return
+      const text=await readLine(src,box,enhanced)
+      if(!text)continue
+      const cy=box.cy+offset
+      let line=lines.at(-1)
+      if(!line||Math.abs(cy-line[0].cy)>Math.min(box.h,line[0].h)*.42){
+        line=[];lines.push(line)
+      }
+      line.push({...box,cy,text})
+      if(lines.length%4===0)await new Promise(r=>setTimeout(r,0))
+    }
+  }
+  // 备用识别按屏宽而非长边缩放，从原图直接分段取样。单个检测区的两边
+  // 均为 32 的倍数；重叠区按文字中心归属，避免重读或在边缘截断金额。
+  async function readTiles(img,stopped,lines){
+    const scale=Math.min(1.75,864/img.width,6208/img.height)
+    const round=n=>Math.max(32,Math.round(n*scale/32)*32)
+    const w=round(img.width),height=round(img.height),h=Math.min(height,1024)
+    const count=height<=h?1:1+Math.ceil((height-h)/(h-160))
+    // 分段起点对齐检测网格，让重叠区内的同一行采用相同的背景取样。
+    const start=i=>count===1?0:Math.round(i*(height-h)/(count-1)/32)*32
+    const ctx=canvas(w,h)
+    try{
+      let remaining=128
+      for(let i=0;i<count&&remaining>0;i++){
+        if(stopped())return
+        const offset=start(i),top=i===0?0:(h+start(i-1)-offset)/2
+        const bottom=i===count-1?h:(h+start(i+1)-offset)/2
+        ctx.clearRect(0,0,w,h)
+        ctx.drawImage(img,0,offset*img.height/height,img.width,h*img.height/height,0,0,w,h)
+        contrast(ctx)
+        const boxes=(await detect(ctx,ctx.canvas)).filter(b=>b.cy>=top&&b.cy<bottom).slice(0,remaining)
+        remaining-=boxes.length
+        await readBoxes(ctx.canvas,boxes,stopped,lines,true,offset)
+        await new Promise(r=>setTimeout(r,0))
+      }
+    }finally{ctx.canvas.width=0}
+  }
+  async function read(file,stopped=()=>false,enhanced=false){
     if(!runtime)throw Error('请先载入离线识别包。')
     const url=URL.createObjectURL(file),img=new Image()
     let src
@@ -3656,28 +3808,24 @@ window.BookStore={validate, read,write,download,fresh,post,adopt:n=>{revision=n}
       await img.decode()
       if(stopped())return ''
       if(!img.width||!img.height||img.width*img.height>40000000)throw Error('图片无法读取或尺寸过大。')
-      const k=Math.min(1,3000/Math.max(img.width,img.height))
-      const ctx=canvas(Math.round(img.width*k),Math.round(img.height*k))
-      src=ctx.canvas
-      ctx.drawImage(img,0,0,src.width,src.height)
-      const scale=Math.min(1,1312/Math.max(src.width,src.height))
-      const round=x=>Math.max(32,Math.round(x*scale/32)*32)
-      const w=round(src.width),h=round(src.height),small=canvas(w,h)
-      small.drawImage(src,0,0,w,h)
-      const mask=await run(runtime.det,tensor(small,w,true)),boxes=rectangles(mask,src)
-      mask.dispose?.();small.canvas.width=0
       const lines=[]
-      for(const box of boxes){
-        if(stopped())return ''
-        const text=await readLine(src,box)
-        if(!text)continue
-        let line=lines.at(-1)
-        if(!line||Math.abs(box.cy-line[0].cy)>Math.min(box.h,line[0].h)*.42){
-          line=[];lines.push(line)
-        }
-        line.push({...box,text})
-        if(lines.length%4===0)await new Promise(r=>setTimeout(r,0))
+      if(enhanced===true)await readTiles(img,stopped,lines)
+      else{
+        const k=Math.min(1,3000/Math.max(img.width,img.height))
+        const ctx=canvas(Math.round(img.width*k),Math.round(img.height*k))
+        src=ctx.canvas
+        ctx.drawImage(img,0,0,src.width,src.height)
+        const scale=Math.min(1,1312/Math.max(src.width,src.height))
+        const round=x=>Math.max(32,Math.round(x*scale/32)*32)
+        const w=round(src.width),h=round(src.height),small=canvas(w,h)
+        let boxes
+        try{
+          small.drawImage(src,0,0,w,h)
+          boxes=await detect(small,src)
+        }finally{small.canvas.width=0}
+        await readBoxes(src,boxes,stopped,lines)
       }
+      if(stopped())return ''
       return lines.map(a=>a.sort((x,y)=>x.x-y.x).map(b=>b.text).join(' ')).join('\n')
     }finally{if(src)src.width=0;img.src='';URL.revokeObjectURL(url)}
   }
@@ -3841,6 +3989,78 @@ window.BookStore={validate, read,write,download,fresh,post,adopt:n=>{revision=n}
     return task
   }
   window.ModelPack = Object.freeze({ load })
+})()
+
+;
+// 分类先于填表。单张图只走余额或交易其中一条路径，重读不产生第二份记录。
+;(()=>{
+  'use strict'
+  function classify(text,base,balanceOnly){
+    if(!text?.trim())return {issue:'未读到文字'}
+    let snap
+    try{snap=Balances.parse(text,base,true)}
+    catch{return {issue:'含敏感信息，已跳过',blocked:true}}
+    if(snap?.items.length)return {snap}
+    if(snap||Balances.isAccountScreen(text))return {account:true,issue:'未读到明确的账户余额'}
+    if(balanceOnly)return Balances.isTransactionScreen(text)
+      ?{issue:'交易页未用于更新余额',blocked:true}:{issue:'未找到余额标签和金额'}
+    const meta=[]
+    try{
+      const bills=PhotoBatch.parse(text,base,meta)
+      return {bills,meta}
+    }catch(err){
+      // 诊断不显示原文、卡号或底层错误。
+      return {blocked:/敏感|密码|验证|人民币/.test(err.message),
+        issue:/敏感|密码|验证/.test(err.message)?'含敏感信息，已跳过':
+        /人民币/.test(err.message)?'未确认人民币金额':'未找到明确的余额或交易'}
+    }
+  }
+  function resolve(a,b){
+    // 不能把两次识别结果中的不同数字或账户名称拼成一条自动入账记录。
+    if(a.snap&&b.snap){
+      const first=a.snap.items,second=b.snap.items
+      if(first.length!==1||second.length!==1)return a
+      const x=first[0],y=second[0]
+      const best=(!x.funding||x.needsReview&&y.funding&&!y.needsReview)?b:a
+      if(x.cents!==y.cents||x.funding&&y.funding&&Accounts.cashKey(x.funding)!==Accounts.cashKey(y.funding)){
+        return {snap:{...best.snap,items:[{...best.snap.items[0],needsReview:true,conflict:true}]}}
+      }
+      return best
+    }
+    if(b.blocked)return b
+    if(a.snap)return a
+    if(b.snap)return b
+    // 一次检测出了账户页，另一次即使只读到「收付款」也不能生成支出。
+    if(a.account||b.account)return a.account?a:b
+    if(a.bills)return a
+    if(b.bills){
+      // 第一遍未辨认出完整的交易，重读得到的候选只供核对。
+      return {...b,meta:b.meta.map(r=>({...r,confident:false}))}
+    }
+    return a.issue==='未读到文字'?b:a
+  }
+  async function read(file,base,{balanceOnly=false,stopped=()=>false,retrying=()=>{}}={}){
+    let text
+    try{text=await LocalOCR.read(file,stopped)}
+    catch{return stopped()?null:{issue:'图片无法读取'}}
+    if(stopped())return null
+    const a=classify(text,base,balanceOnly)
+    const scanAgain=a.snap?a.snap.items.length===1&&(!a.snap.items[0].funding||a.snap.items[0].needsReview):
+      a.bills?a.bills.rows.length===1&&!a.bills.rows[0].source&&!a.bills.rows[0].funding:
+      !a.blocked
+    if(!scanAgain)return a
+    retrying()
+    try{
+      const second=await LocalOCR.read(file,stopped,true)
+      if(stopped())return null
+      const b=classify(second,base,balanceOnly)
+      // 失败、撤销、退款及信用额度等关键词不能因增强识别漏字而消失。
+      if(b.snap&&Balances.isTransactionScreen(text))return a
+      if(!a.snap&&!a.bills&&/支付失败|付款失败|交易失败|已撤销|退款中|交易关闭|密码|验证码|信用额度|可用额度|外币/.test(text.replace(/\s/g,'')))return a
+      return resolve(a,b)
+    }catch{return stopped()?null:a}
+  }
+  globalThis.PhotoScan=Object.freeze({read})
 })()
 
 ;
@@ -4158,7 +4378,7 @@ function hero(rows,filtered=false){
   const zone=(text,n)=>'<div><span>'+text+'</span><b>'+cash(n)+'</b></div>'
   const size=value.length>13?' tiny':value.length>9?' long':''
   const extra=!overview?zone('收入',t.income)+zone('结余',t.balance):has?zone(period+'净支出',t.net):
-    '<div><span>总收入</span>'+btn('photos','识别余额','link syncLink')+'</div>'
+    '<div><span>总收入</span>'+btn('photos','识别余额','link syncLink','balances')+'</div>'
   return '<section class="summary"><div class="cap">'+title+ibtn('mask',masked?'EyeOff':'Eye',masked?'显示金额':'隐藏金额')+
     '<span class="grow"></span>'+(demo?btn('exit','退出演示','tag'):'')+
     (month!==nowMonth()?btn('thismonth','回到本月','todayLink'):'')+'</div>'+
@@ -4610,12 +4830,12 @@ async function commitInbox(){
 // 账户余额独立于所选月份。未录入与真实零余额分别展示。
 function balancePrompt(){
   const list=book.balanceHints
-  return btn('balanceHint',icon('Wallet')+'<span class="grow">选择余额账户'+(list.length>1?' · '+list.length+' 张':'')+'</span><b>'+cash(list[0].cents)+'</b>'+icon('ChevronRight'),'menuitem walletStrip')
+  return btn('balanceHint',icon('Wallet')+'<span class="grow">'+(list[0].suggested?'确认'+e(Accounts.label(list[0].suggested)):'选择余额账户')+(list.length>1?' · '+list.length+' 张':'')+'</span><b>'+cash(list[0].cents)+'</b>'+icon('ChevronRight'),'menuitem walletStrip')
 }
 function chooseBalanceHint(){
   const h=book.balanceHints?.[0]
   if(!h)return openAccounts()
-  const options=Accounts.common.map(f=>btn('assignBalance',e(Accounts.label(f))+icon('ChevronRight'),'menuitem',f)).join('')
+  const options=Accounts.common.map(f=>btn('assignBalance',(h.suggested===f?'确认':'')+e(Accounts.label(f))+icon('ChevronRight'),'menuitem',f)).join('')
   sheet('选择余额账户','<div class="walletTotal"><small>'+e(h.date)+'</small><strong>'+cash(h.cents)+'</strong></div>'+options+
     '<label>其他账户<select id="moreBalance">'+opts([['','请选择'],...Accounts.all.filter(f=>!Accounts.common.includes(f)).map(f=>[f,Accounts.label(f)])],'')+'</select></label>'+
     '<p class="attention" id="balanceHintMsg"></p>'+btn('assignBalance','忽略这张','link full',''))
@@ -4628,8 +4848,9 @@ async function assignBalanceHint(f){
   await updateAccounts({...result.book,balanceHints})
   if(panel.open&&balanceHints.length)chooseBalanceHint()
 }
-function chooseBalancePhoto(f){
+function chooseBalancePhoto(f,balanceOnly=true){
   if(demo)return error(Error('请先退出演示。'))
+  by('album').dataset.mode=balanceOnly?'balances':'mixed'
   by('album').dataset.funding=f
   by('album').click()
 }
@@ -4649,7 +4870,7 @@ function openAccounts(){
   }).join('')
   sheet('我的账户',(!demo&&book.balanceHints?.length?balancePrompt():'')+'<div class="walletTotal"><small>已录 '+list.length+' 个账户 · 当前估算合计</small><strong>'+
     (list.length?cash(sum):'—')+'</strong></div>'+
-    (demo?'':btn('photos',albumIcon+' 从相册更新余额','primary full walletScan'))+items+
+    (demo?'':btn('photos',albumIcon+' 从相册更新余额','primary full walletScan','balances'))+items+
     (list.length<Accounts.all.length?btn('editBalance',icon('Plus')+' 其他账户','link otherAccount'):'')+
     (list.length?'<p class="subhint">从各账户余额时间起，按已记收支与退款估算。与所选月份无关。</p>':'')+
     (unknown||uncertain?'<p class="banner warn">'+[unknown?unknown+' 笔账户未明确':'',uncertain?uncertain+' 笔与余额时间重叠':''].filter(Boolean).join('，')+'，未调整余额。</p>':'')+
@@ -4714,17 +4935,23 @@ async function showBalanceReview(s){
     if(latest&&(b.date<latest.date||b.date===latest.date&&b.cents===latest.cents||
       b.photoKey&&[latest.photoKey,latest.previous?.photoKey].includes(b.photoKey)))continue
     if(b.funding&&rows.some(t=>t.funding===b.funding&&t.date===b.date&&t.cents===b.cents))continue
-    b.checked=!!b.funding&&!groups.has(b.funding)&&b.date!==latest?.date
+    b.checked=!!b.funding&&!groups.has(b.funding)&&b.date!==latest?.date&&!b.conflict&&!b.mismatch
     groups.add(b.funding)
     rows.push(b)
   }
   s.balanceSkipped=(s.balanceSkipped||0)+s.balances.length-rows.length
   s.balances=rows
   if(!rows.length)return nextPhotoReview(s)
+  function note(b){
+    if(b.conflict)return '两次识别不一致'
+    if(b.mismatch)return '账户与所选不同'
+    if(!b.funding||b.needsReview)return '待确认账户'
+    return b.timePrecision==='estimated'&&!b.trustedTime?'时间待核':'已读到时间'
+  }
   const contents=rows.map((b,i)=>'<div class="balanceRow"><label class="balancePick"><input class="balanceCheck" type="checkbox" value="'+i+'" '+(b.checked?'checked':'')+'>'+
-    '图 '+(b.pic+1)+'<small>'+(b.timePrecision==='estimated'?'时间待核':'已读到时间')+'</small></label>'+
+    '图 '+(b.pic+1)+'<small>'+note(b)+'</small></label>'+
     balanceAmount('ba'+i,b.cents)+'<select class="chooseBalance" aria-label="第 '+(b.pic+1)+' 张的账户">'+opts([['','请选择账户'],...Accounts.all.map(f=>[f,Accounts.label(f)])],b.funding)+'</select>'+balanceDate('bd'+i,b.date)+'</div>').join('')
-  sheet('核对余额',(s.added||s.balanceInfo||s.cacheHint?'<p class="subhint">'+e(feedback(s).join('　'))+'</p>':'')+'<p class="subhint">每个账户选一张。请核对截图时间，余额不计入收入。</p>'+contents+
+  sheet('核对余额',(feedback(s).length?'<p class="subhint">'+e(feedback(s).join('　'))+'</p>':'')+updatedBalances(s)+'<p class="subhint">每个账户选一张，更新余额不增加收支。</p>'+contents+
     '<div class="checkbottom"><div id="balanceSum" role="status"></div>'+btn('confirmBalances','更新余额','primary full')+
     btn('skipBalances',s.rows.length?'跳过余额，继续导入收支':'取消','link full')+'</div>')
   const checks=[...panel.querySelectorAll('.balanceCheck')]
@@ -4768,7 +4995,7 @@ async function commitBalances(skip){
     try{await write(result.book);book=result.book;render()}finally{saving=false}
     if(!visibleAlbum(s))return
   }
-  s.synced=(s.synced||0)+result.updates.length
+  for(const r of result.updates)s.updated.add(r.funding)
   s.balanceSkipped+=result.skipped+result.duplicate
   balanceFeedback(s)
   nextPhotoReview(s)
@@ -4789,11 +5016,13 @@ panel.addEventListener('close',()=>{
 })
 by('album').onchange=ev=>{
   const files=Array.from(ev.target.files),hint=ev.target.dataset.funding||''
+  const balanceOnly=ev.target.dataset.mode==='balances'
+  delete ev.target.dataset.mode
   delete ev.target.dataset.funding
   ev.target.value=''
   if(!files.length||demo)return
   if(masked)return error(Error('请先显示金额，再核对截图。'))
-  albumSession={files,hint,rows:[],bad:[],skipped:0,balances:[]}
+  albumSession={files,hint,balanceOnly,rows:[],bad:[],skipped:0,balances:[]}
   prepareEngine('cache').catch(error)
 }
 by('modelFile').onchange=ev=>{
@@ -4847,31 +5076,41 @@ async function prepareEngine(mode,file){
       progress(i,s.files.length)
       await new Promise(r=>setTimeout(r,30))
       try{
-        const text=await LocalOCR.read(s.files[i],stopped)
-        if(stopped())return
-        const meta=[],file=s.files[i]
+        const file=s.files[i]
         const base=new Date(file.lastModified||now)
         if(!Number.isFinite(+base)||base.getFullYear()<2000||+base>+now)base.setTime(+now)
-        // 只存指纹和序号。相对日期已被手工修正时也不会再问一次。
+        const scan=await PhotoScan.read(file,base,{balanceOnly:s.balanceOnly,stopped,retrying:()=>{
+          if(!stopped())by('photoProgress').textContent='正在放大重读第 '+(i+1)+' / '+s.files.length+' 张'
+        }})
+        if(stopped())return
+        if(scan.issue){s.bad.push({pic:i+1,reason:scan.issue});continue}
+        const {snap,bills,meta}=scan
+        // 指纹仅用于本机查重，图像和识别原文不会存入账本。
         const key=file.size<=20*1024*1024?sha256(new Uint8Array(await file.arrayBuffer())):''
+        if(stopped())return
         const trustedTime=!!file.lastModified&&+base===file.lastModified&&+now-+base>5000
-        const snap=Balances.parse(text,base,true)
         if(snap){
           s.skipped+=snap.skipped||0
-          snap.items.forEach((b,j)=>s.balances.push({...b,funding:Accounts.cashKey(b.funding)||(s.files.length===1?s.hint:""),trustedTime,pic:i,photoKey:key?key+'-'+j:''}))
-          continue
+          for(const [j,b] of snap.items.entries()){
+            const found=Accounts.cashKey(b.funding)
+            const hint=s.files.length===1&&snap.items.length===1?s.hint:''
+            const mismatch=!!(found&&hint&&found!==hint)
+            s.balances.push({...b,funding:found||hint,needsReview:b.needsReview||mismatch,
+              mismatch,trustedTime,pic:i,photoKey:key?key+'-'+j:''})
+          }
+        }else{
+          s.skipped+=bills.skipped
+          bills.rows.forEach((row,j)=>s.rows.push({...row,...meta[j],pic:i,
+            needsDate:row.needsDate&&!(trustedTime&&meta[j].relativeDays!=null&&['minute','second'].includes(meta[j].timePrecision)&&row.date<=Accounts.stamp(base)),
+            photoKey:key?key+'-'+j:'',baseDate:[base.getFullYear(),two(base.getMonth()+1),two(base.getDate())].join('-')}))
         }
-        const result=PhotoBatch.parse(text,base,meta)
-        s.skipped+=result.skipped
-        result.rows.forEach((row,j)=>s.rows.push({...row,...meta[j],pic:i,
-          needsDate:row.needsDate&&!(trustedTime&&meta[j].relativeDays!=null&&['minute','second'].includes(meta[j].timePrecision)&&row.date<=Accounts.stamp(base)),
-          photoKey:key?key+'-'+j:'',baseDate:[base.getFullYear(),two(base.getMonth()+1),two(base.getDate())].join('-')}))
-      }catch{s.bad.push(i+1)}
-      progress(i+1,s.files.length)
+      }catch{s.bad.push({pic:i+1,reason:'未能解析这张图'})}
+      finally{progress(i+1,s.files.length)}
     }
     if(stopped())return
     if(!s.balances.length&&!s.rows.length){
-      sheet('没有识别出账单','<p class="bodycopy">请选带有明确账户和金额的收支或余额截图。没有写入记录。</p>'+(s.cacheHint?'<p class="bodycopy">'+e(s.cacheHint)+'</p>':'')+btn('photoRetry','重新选图','primary full'))
+      const detail=feedback(s).map(t=>'<p class="bodycopy">'+e(t)+'</p>').join('')
+      sheet(s.balanceOnly?'没有读到余额':'没有识别出账单',detail+'<p class="subhint">未改动账本。</p>'+btn('photoRetry','重新选图','primary full'))
       s.files=[]
       return
     }
@@ -4887,19 +5126,28 @@ function allPending(group){
   albumSession={files:[],rows,bad:[],group,skipped:group.reduce((n,d)=>n+(d.skipped||0),0),drafts:true}
   showPhotos()
 }
+function scanIssues(s){
+  const groups=new Map()
+  for(const {reason,pic} of s.bad){
+    if(!groups.has(reason))groups.set(reason,[])
+    groups.get(reason).push(pic)
+  }
+  return Array.from(groups,([reason,pics])=>'图 '+pics.join('、')+' · '+reason)
+}
 function feedback(s){
   return [s.balanceInfo,s.added?'已入账 '+s.added+' 笔'+(s.sum?' · 支出 '+cash(s.sum):'')+(s.income?' · 收入 '+cash(s.income):''):'',
     ...(s.flow||[]),
     s.duplicates?'已跳过 '+s.duplicates+' 笔重复':'',
-    s.bad.length?'第 '+s.bad.join('、')+' 张未识别':'',
+    ...scanIssues(s),
     s.skipped?s.skipped+' 行不完整':'',s.cacheHint].filter(Boolean)
 }
 function donePhotos(s){
   const lines=feedback(s)
   s.files=[]
-  if(s.added){screen='list';render();window.scrollTo(0,0)}
-  sheet('导入结果','<div class="pack">'+icon('Check')+lines.map(t=>'<b>'+e(t)+'</b>').join('')+'</div>'+
-    btn('close','完成','primary full'))
+  if(s.added||s.updated?.size){screen='list';reset();render();window.scrollTo(0,0)}
+  const summary='<div class="pack">'+icon('Check')+lines.map(t=>'<b>'+e(t)+'</b>').join('')+'</div>'
+  sheet('导入结果',summary+updatedBalances(s)+btn('close','完成','primary full')+
+    (s.bad.length?btn('photoRetry','重新选图','link full'):''))
 }
 async function routePhotos(s){
   const options=Intake.check(book,s.rows)
@@ -4920,7 +5168,8 @@ async function routePhotos(s){
   const next=result.book
   s.balances=plan.review
   s.balanceSkipped=plan.skipped+result.skipped+result.duplicate
-  s.synced=new Set(result.updates.map(r=>r.funding).concat((nextBills.balances||[]).filter(b=>b.anchorId&&!(book.balances||[]).includes(b)).map(r=>r.funding))).size
+  s.updated=new Set(result.updates.map(r=>r.funding))
+  for(const b of nextBills.balances||[])if(b.anchorId&&!(book.balances||[]).includes(b))s.updated.add(b.funding)
   if(next!==book){
     saving=true
     try{
@@ -4939,8 +5188,16 @@ async function routePhotos(s){
   if(s.balances.length)return showBalanceReview(s)
   nextPhotoReview(s)
 }
+function updatedBalances(s){
+  if(!s.updated?.size)return ''
+  const rows=Accounts.report(book).list.filter(r=>s.updated.has(r.funding))
+  return '<div class="balanceResult">'+rows.map(r=>{
+    const color=Accounts.common.indexOf(r.funding)
+    return '<div><i class="accountDot color'+color+'"></i><span>'+e(Accounts.label(r.funding))+'</span><b>'+cash(r.value)+'</b></div>'
+  }).join('')+'</div>'
+}
 function balanceFeedback(s){
-  s.balanceInfo=[s.synced?'已更新 '+s.synced+' 个账户 · 估算合计 '+cash(Accounts.report(book).sum):'',
+  s.balanceInfo=[s.updated.size?'已更新 '+s.updated.size+' 个账户 · 估算合计 '+cash(Accounts.report(book).sum):'',
     s.balanceSkipped?'已跳过 '+s.balanceSkipped+' 条较早或重复的余额':''].filter(Boolean).join('，')
 }
 function nextPhotoReview(s){
@@ -5291,14 +5548,14 @@ async function act(a,v){
     case 'commit':return commit()
     case 'detail':return detail(+v)
     case 'manual':return draft()
-    case 'photos':return chooseBalancePhoto('')
+    case 'photos':return chooseBalancePhoto('',v==='balances')
     case 'downloadModel':return prepareEngine('download')
     case 'pickModel':return by('modelFile').click()
     case 'photoCommit':return savePhotos()
     case 'editphoto':return photoEditor(+v)
     case 'finishphoto':case 'cancelphoto':return finishPhoto(+v,a==='finishphoto')
     case 'photoAll':return togglePhotos()
-    case 'photoRetry':return by('album').click()
+    case 'photoRetry':return chooseBalancePhoto(albumSession?.hint||'',!!albumSession?.balanceOnly)
     case 'listAll':return selectAllLines()
     case 'draftAll':return selectDrafts()
     case 'allpending':return allPending(pending)

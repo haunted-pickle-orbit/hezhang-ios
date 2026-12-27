@@ -83,7 +83,7 @@ function hero(rows,filtered=false){
   const zone=(text,n)=>'<div><span>'+text+'</span><b>'+cash(n)+'</b></div>'
   const size=value.length>13?' tiny':value.length>9?' long':''
   const extra=!overview?zone('收入',t.income)+zone('结余',t.balance):has?zone(period+'净支出',t.net):
-    '<div><span>总收入</span>'+btn('photos','识别余额','link syncLink')+'</div>'
+    '<div><span>总收入</span>'+btn('photos','识别余额','link syncLink','balances')+'</div>'
   return '<section class="summary"><div class="cap">'+title+ibtn('mask',masked?'EyeOff':'Eye',masked?'显示金额':'隐藏金额')+
     '<span class="grow"></span>'+(demo?btn('exit','退出演示','tag'):'')+
     (month!==nowMonth()?btn('thismonth','回到本月','todayLink'):'')+'</div>'+

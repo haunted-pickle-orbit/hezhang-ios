@@ -1,12 +1,12 @@
 // 账户余额独立于所选月份。未录入与真实零余额分别展示。
 function balancePrompt(){
   const list=book.balanceHints
-  return btn('balanceHint',icon('Wallet')+'<span class="grow">选择余额账户'+(list.length>1?' · '+list.length+' 张':'')+'</span><b>'+cash(list[0].cents)+'</b>'+icon('ChevronRight'),'menuitem walletStrip')
+  return btn('balanceHint',icon('Wallet')+'<span class="grow">'+(list[0].suggested?'确认'+e(Accounts.label(list[0].suggested)):'选择余额账户')+(list.length>1?' · '+list.length+' 张':'')+'</span><b>'+cash(list[0].cents)+'</b>'+icon('ChevronRight'),'menuitem walletStrip')
 }
 function chooseBalanceHint(){
   const h=book.balanceHints?.[0]
   if(!h)return openAccounts()
-  const options=Accounts.common.map(f=>btn('assignBalance',e(Accounts.label(f))+icon('ChevronRight'),'menuitem',f)).join('')
+  const options=Accounts.common.map(f=>btn('assignBalance',(h.suggested===f?'确认':'')+e(Accounts.label(f))+icon('ChevronRight'),'menuitem',f)).join('')
   sheet('选择余额账户','<div class="walletTotal"><small>'+e(h.date)+'</small><strong>'+cash(h.cents)+'</strong></div>'+options+
     '<label>其他账户<select id="moreBalance">'+opts([['','请选择'],...Accounts.all.filter(f=>!Accounts.common.includes(f)).map(f=>[f,Accounts.label(f)])],'')+'</select></label>'+
     '<p class="attention" id="balanceHintMsg"></p>'+btn('assignBalance','忽略这张','link full',''))
@@ -19,8 +19,9 @@ async function assignBalanceHint(f){
   await updateAccounts({...result.book,balanceHints})
   if(panel.open&&balanceHints.length)chooseBalanceHint()
 }
-function chooseBalancePhoto(f){
+function chooseBalancePhoto(f,balanceOnly=true){
   if(demo)return error(Error('请先退出演示。'))
+  by('album').dataset.mode=balanceOnly?'balances':'mixed'
   by('album').dataset.funding=f
   by('album').click()
 }
@@ -40,7 +41,7 @@ function openAccounts(){
   }).join('')
   sheet('我的账户',(!demo&&book.balanceHints?.length?balancePrompt():'')+'<div class="walletTotal"><small>已录 '+list.length+' 个账户 · 当前估算合计</small><strong>'+
     (list.length?cash(sum):'—')+'</strong></div>'+
-    (demo?'':btn('photos',albumIcon+' 从相册更新余额','primary full walletScan'))+items+
+    (demo?'':btn('photos',albumIcon+' 从相册更新余额','primary full walletScan','balances'))+items+
     (list.length<Accounts.all.length?btn('editBalance',icon('Plus')+' 其他账户','link otherAccount'):'')+
     (list.length?'<p class="subhint">从各账户余额时间起，按已记收支与退款估算。与所选月份无关。</p>':'')+
     (unknown||uncertain?'<p class="banner warn">'+[unknown?unknown+' 笔账户未明确':'',uncertain?uncertain+' 笔与余额时间重叠':''].filter(Boolean).join('，')+'，未调整余额。</p>':'')+
@@ -105,17 +106,23 @@ async function showBalanceReview(s){
     if(latest&&(b.date<latest.date||b.date===latest.date&&b.cents===latest.cents||
       b.photoKey&&[latest.photoKey,latest.previous?.photoKey].includes(b.photoKey)))continue
     if(b.funding&&rows.some(t=>t.funding===b.funding&&t.date===b.date&&t.cents===b.cents))continue
-    b.checked=!!b.funding&&!groups.has(b.funding)&&b.date!==latest?.date
+    b.checked=!!b.funding&&!groups.has(b.funding)&&b.date!==latest?.date&&!b.conflict&&!b.mismatch
     groups.add(b.funding)
     rows.push(b)
   }
   s.balanceSkipped=(s.balanceSkipped||0)+s.balances.length-rows.length
   s.balances=rows
   if(!rows.length)return nextPhotoReview(s)
+  function note(b){
+    if(b.conflict)return '两次识别不一致'
+    if(b.mismatch)return '账户与所选不同'
+    if(!b.funding||b.needsReview)return '待确认账户'
+    return b.timePrecision==='estimated'&&!b.trustedTime?'时间待核':'已读到时间'
+  }
   const contents=rows.map((b,i)=>'<div class="balanceRow"><label class="balancePick"><input class="balanceCheck" type="checkbox" value="'+i+'" '+(b.checked?'checked':'')+'>'+
-    '图 '+(b.pic+1)+'<small>'+(b.timePrecision==='estimated'?'时间待核':'已读到时间')+'</small></label>'+
+    '图 '+(b.pic+1)+'<small>'+note(b)+'</small></label>'+
     balanceAmount('ba'+i,b.cents)+'<select class="chooseBalance" aria-label="第 '+(b.pic+1)+' 张的账户">'+opts([['','请选择账户'],...Accounts.all.map(f=>[f,Accounts.label(f)])],b.funding)+'</select>'+balanceDate('bd'+i,b.date)+'</div>').join('')
-  sheet('核对余额',(s.added||s.balanceInfo||s.cacheHint?'<p class="subhint">'+e(feedback(s).join('　'))+'</p>':'')+'<p class="subhint">每个账户选一张。请核对截图时间，余额不计入收入。</p>'+contents+
+  sheet('核对余额',(feedback(s).length?'<p class="subhint">'+e(feedback(s).join('　'))+'</p>':'')+updatedBalances(s)+'<p class="subhint">每个账户选一张，更新余额不增加收支。</p>'+contents+
     '<div class="checkbottom"><div id="balanceSum" role="status"></div>'+btn('confirmBalances','更新余额','primary full')+
     btn('skipBalances',s.rows.length?'跳过余额，继续导入收支':'取消','link full')+'</div>')
   const checks=[...panel.querySelectorAll('.balanceCheck')]
@@ -159,7 +166,7 @@ async function commitBalances(skip){
     try{await write(result.book);book=result.book;render()}finally{saving=false}
     if(!visibleAlbum(s))return
   }
-  s.synced=(s.synced||0)+result.updates.length
+  for(const r of result.updates)s.updated.add(r.funding)
   s.balanceSkipped+=result.skipped+result.duplicate
   balanceFeedback(s)
   nextPhotoReview(s)

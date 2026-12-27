@@ -100,11 +100,11 @@ def offline_pack():
 def phone_page(path, ocr_path=None):
     offline = (f'<p><a href="{ocr_path}" download="hezhang-ocr-v1.zip">还没有 ZIP？下载离线识别包（17.3 MB）</a></p>'
                if ocr_path else '')
-    return layout('合账识别版 0.8.1', f'''
+    return layout('合账识别版 0.8.2', f'''
 <p>先<a rel="noreferrer" href="https://apps.apple.com/cn/app/scriptable/id1405459188">安装 Scriptable</a>。升级前请备份旧账本。</p>
 <a class="button" href="{path}" download="合账识别版.scriptable">下载合账识别版.scriptable</a>
 <p>在 Safari 下载列表打开文件，用 Scriptable 导入并运行。已有快捷指令请改选新脚本。</p>
-<p><strong>导入 → 相册截图</strong> 可批量识别收支和余额截图。明确的直接记，重复跳过，疑点再核对。已有 hezhang-ocr-v1.zip 时，点「选择本地 ZIP」，不用解压或重新下载。</p>
+<p><strong>导入 → 相册截图</strong> 可混选收支和余额截图。只更新余额时，点「账户 → 从相册更新余额」。已有 hezhang-ocr-v1.zip 时，点「选择本地 ZIP」，不用解压或重新下载。</p>
 {offline}
 <small>也可导入表格或用操作按钮记账。无法全自动记账，尚未在真机验证。</small>
 <hr><small>此页只提供安装文件，不接收账单。下载后可关闭电脑上的传输窗口。</small>''').encode('utf-8')
@@ -135,7 +135,7 @@ def desktop_page(url, payload=None):
         z.writestr(PACKAGE.name, payload if payload is not None else PACKAGE.read_bytes())
     encoded = base64.b64encode(pack.getvalue()).decode("ascii")
     address = url.split('/')[2].split(':')[0]
-    return layout('合账识别版 0.8.1', f"""
+    return layout('合账识别版 0.8.2', f"""
 <div id="status" aria-live="polite">正在检查传输服务…</div>
 <div id="scan" hidden>
 {code}

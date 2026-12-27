@@ -7,7 +7,7 @@ const notices=vendor('JSZip-LICENSE.md').split(/\r?\n/).slice(0,25).join('\n')+'
 const page=(phone=false)=>src('index.html').replace('</body>',()=> '<!--\n'+notices.replaceAll('--','—')+'\n-->\n</body>').replace('/*STYLE*/',()=>src('style.css')+'\n'+src('glass.css'))
  .replace('/*ENV*/',()=>'window.onPhone='+phone+';const ICONS='+vendor('icons.json')+';')
  .replace('/*ZIP*/',()=>['jszip.min.js','ort.wasm.min.js','sha256.min.js'].map(vendor).join('\n;\n'))
- .replace('/*BILLS*/',()=>bundle(['files.js',...shared,'store.js','ocr.js','engine.js','inbox.js','reconcile.js']))
+ .replace('/*BILLS*/',()=>bundle(['files.js',...shared,'store.js','ocr.js','engine.js','scan.js','inbox.js','reconcile.js']))
  .replace('/*APP*/',()=>src('app.js').replace('/*DASHBOARD*/',()=>src('dashboard.js')).replace('/*REVIEW*/',()=>bundle(['review.js','management.js','wallet.js','album.js'])))
 const ui=page(),mobile=page(true)
 if((ui.match(/<\/script>/g)||[]).length!==4)throw Error('inline script contains closing tag')

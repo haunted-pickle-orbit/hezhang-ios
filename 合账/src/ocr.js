@@ -73,24 +73,96 @@
     }
     return found.sort((a,b)=>a.cy-b.cy).slice(0,128)
   }
-  async function readLine(src,box){
+  async function readLine(src,box,enhanced){
     const {x,y,w,h}=box,width=Math.min(1024,Math.max(12,Math.ceil(48*w/h)))
     const ctx=canvas(width,48)
-    ctx.drawImage(src,x,y,w,h,0,0,width,48)
-    const out=await run(runtime.rec,tensor(ctx,Math.max(320,width),false))
-    const f=out.data,n=out.dims.at(-1)
-    let last=-1,total=0,count=0,text=''
-    for(let start=0;start<f.length;start+=n){
-      let top=0
-      for(let j=1;j<n;j++)if(f[top+start]<f[j+start])top=j
-      if(top&&top!==last){text+=runtime.keys[top]||'';total+=f[top+start];count++}
-      last=top
-    }
-    out.dispose?.()
-    ctx.canvas.width=0
-    return count&&total/count>=.58?text.trim():''
+    let out
+    try{
+      ctx.drawImage(src,x,y,w,h,0,0,width,48)
+      out=await run(runtime.rec,tensor(ctx,Math.max(320,width),false))
+      const f=out.data,n=out.dims.at(-1)
+      let last=-1,total=0,count=0,text='',weakNumber=false
+      for(let start=0;start<f.length;start+=n){
+        let top=0
+        for(let j=1;j<n;j++)if(f[top+start]<f[j+start])top=j
+        if(top&&top!==last){
+          const char=runtime.keys[top]||'',score=f[top+start]
+          if(enhanced&&/[0-9０-９.,，．]/.test(char)&&score<.55)weakNumber=true
+          text+=char;total+=score;count++
+        }
+        last=top
+      }
+      // 保留同框的账户名、交易状态等字样，但不补猜低置信的数字或小数点。
+      if(enhanced&&/[0-9０-９]/.test(text)&&(weakNumber||total/count<.75))
+        return text.replace(/[0-9０-９.,，．]+/g,'□').trim()
+      return count&&total/count>=.58?text.trim():''
+    }finally{out?.dispose?.();ctx.canvas.width=0}
   }
-  async function read(file,stopped=()=>false){
+  // 同屏常有浅底黑字与深色卡片白字。每个小区取最常见的底色，按文字与底色
+  // 的通道差提亮背景。不做二值化，保留小数点和抗锯齿边缘。
+  function contrast(ctx){
+    const {width:w,height:h}=ctx.canvas,image=ctx.getImageData(0,0,w,h),data=image.data
+    const hist=new Uint16Array(32)
+    for(let y=0;y<h;y+=32)for(let x=0;x<w;x+=32){
+      hist.fill(0)
+      let peak=0,bg=0
+      for(let j=y;j<y+32;j++)for(let i=(j*w+x)*4,end=i+128;i<end;i+=4){
+        const bin=(data[i]+2*data[i+1]+data[i+2])>>5
+        if(++hist[bin]>peak){peak=hist[bin];bg=i}
+      }
+      const r=data[bg],g=data[bg+1],b=data[bg+2]
+      for(let j=y;j<y+32;j++)for(let i=(j*w+x)*4,end=i+128;i<end;i+=4){
+        const diff=Math.max(Math.abs(data[i]-r),Math.abs(data[i+1]-g),Math.abs(data[i+2]-b))
+        data[i]=data[i+1]=data[i+2]=255-Math.max(0,diff-4)*1.7
+      }
+    }
+    ctx.putImageData(image,0,0)
+  }
+  async function detect(ctx,src){
+    const mask=await run(runtime.det,tensor(ctx,ctx.canvas.width,true))
+    try{return rectangles(mask,src)}finally{mask.dispose?.()}
+  }
+  async function readBoxes(src,boxes,stopped,lines,enhanced=false,offset=0){
+    for(const box of boxes){
+      if(stopped())return
+      const text=await readLine(src,box,enhanced)
+      if(!text)continue
+      const cy=box.cy+offset
+      let line=lines.at(-1)
+      if(!line||Math.abs(cy-line[0].cy)>Math.min(box.h,line[0].h)*.42){
+        line=[];lines.push(line)
+      }
+      line.push({...box,cy,text})
+      if(lines.length%4===0)await new Promise(r=>setTimeout(r,0))
+    }
+  }
+  // 备用识别按屏宽而非长边缩放，从原图直接分段取样。单个检测区的两边
+  // 均为 32 的倍数；重叠区按文字中心归属，避免重读或在边缘截断金额。
+  async function readTiles(img,stopped,lines){
+    const scale=Math.min(1.75,864/img.width,6208/img.height)
+    const round=n=>Math.max(32,Math.round(n*scale/32)*32)
+    const w=round(img.width),height=round(img.height),h=Math.min(height,1024)
+    const count=height<=h?1:1+Math.ceil((height-h)/(h-160))
+    // 分段起点对齐检测网格，让重叠区内的同一行采用相同的背景取样。
+    const start=i=>count===1?0:Math.round(i*(height-h)/(count-1)/32)*32
+    const ctx=canvas(w,h)
+    try{
+      let remaining=128
+      for(let i=0;i<count&&remaining>0;i++){
+        if(stopped())return
+        const offset=start(i),top=i===0?0:(h+start(i-1)-offset)/2
+        const bottom=i===count-1?h:(h+start(i+1)-offset)/2
+        ctx.clearRect(0,0,w,h)
+        ctx.drawImage(img,0,offset*img.height/height,img.width,h*img.height/height,0,0,w,h)
+        contrast(ctx)
+        const boxes=(await detect(ctx,ctx.canvas)).filter(b=>b.cy>=top&&b.cy<bottom).slice(0,remaining)
+        remaining-=boxes.length
+        await readBoxes(ctx.canvas,boxes,stopped,lines,true,offset)
+        await new Promise(r=>setTimeout(r,0))
+      }
+    }finally{ctx.canvas.width=0}
+  }
+  async function read(file,stopped=()=>false,enhanced=false){
     if(!runtime)throw Error('请先载入离线识别包。')
     const url=URL.createObjectURL(file),img=new Image()
     let src
@@ -99,28 +171,24 @@
       await img.decode()
       if(stopped())return ''
       if(!img.width||!img.height||img.width*img.height>40000000)throw Error('图片无法读取或尺寸过大。')
-      const k=Math.min(1,3000/Math.max(img.width,img.height))
-      const ctx=canvas(Math.round(img.width*k),Math.round(img.height*k))
-      src=ctx.canvas
-      ctx.drawImage(img,0,0,src.width,src.height)
-      const scale=Math.min(1,1312/Math.max(src.width,src.height))
-      const round=x=>Math.max(32,Math.round(x*scale/32)*32)
-      const w=round(src.width),h=round(src.height),small=canvas(w,h)
-      small.drawImage(src,0,0,w,h)
-      const mask=await run(runtime.det,tensor(small,w,true)),boxes=rectangles(mask,src)
-      mask.dispose?.();small.canvas.width=0
       const lines=[]
-      for(const box of boxes){
-        if(stopped())return ''
-        const text=await readLine(src,box)
-        if(!text)continue
-        let line=lines.at(-1)
-        if(!line||Math.abs(box.cy-line[0].cy)>Math.min(box.h,line[0].h)*.42){
-          line=[];lines.push(line)
-        }
-        line.push({...box,text})
-        if(lines.length%4===0)await new Promise(r=>setTimeout(r,0))
+      if(enhanced===true)await readTiles(img,stopped,lines)
+      else{
+        const k=Math.min(1,3000/Math.max(img.width,img.height))
+        const ctx=canvas(Math.round(img.width*k),Math.round(img.height*k))
+        src=ctx.canvas
+        ctx.drawImage(img,0,0,src.width,src.height)
+        const scale=Math.min(1,1312/Math.max(src.width,src.height))
+        const round=x=>Math.max(32,Math.round(x*scale/32)*32)
+        const w=round(src.width),h=round(src.height),small=canvas(w,h)
+        let boxes
+        try{
+          small.drawImage(src,0,0,w,h)
+          boxes=await detect(small,src)
+        }finally{small.canvas.width=0}
+        await readBoxes(src,boxes,stopped,lines)
       }
+      if(stopped())return ''
       return lines.map(a=>a.sort((x,y)=>x.x-y.x).map(b=>b.text).join(' ')).join('\n')
     }finally{if(src)src.width=0;img.src='';URL.revokeObjectURL(url)}
   }

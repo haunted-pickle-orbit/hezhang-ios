@@ -67,6 +67,7 @@
 
   function parse(text, now = new Date(), meta = null) {
     const s = Ledger.cleanPromos(normalize(text))
+    if(Balances.isAccountScreen(s))throw Error('这是账户页，请识别余额。')
     const base = new Date(now.getFullYear(), now.getMonth(), now.getDate())
     const relative = new Set()
     // 相册中的「今天」相对于截图日期。这里只给出候选日期，交给用户确认。

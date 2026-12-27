@@ -229,3 +229,7 @@ input.photoPick:checked:after,input.include:checked:after,.pickdraft:checked:aft
 .walletScan{display:flex;align-items:center;justify-content:center;gap:9px;margin:12px 0}
 .balanceManual summary{padding:14px 0;color:var(--brand);font-weight:550}
 .balanceManual{margin:8px 0}
+.balanceResult{margin:6px 0 18px;padding:3px 16px;background:var(--wash);border-radius:20px}
+.balanceResult>div{display:flex;align-items:center;gap:10px;min-height:48px;font-size:15px}
+.balanceResult>div+div{border-top:1px solid var(--line)}
+.balanceResult b{margin-left:auto;font-weight:600;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
