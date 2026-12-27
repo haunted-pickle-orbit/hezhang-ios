@@ -72,7 +72,7 @@ await a('close')
 await p.setViewportSize({width:320,height:660});await a('import');await overflow()
 await a('list');await a('more');await a('quick');await read('电脑预览');await overflow();await a('close')
 await assert.rejects(p.evaluate(()=>Capture.recognize('验证码 123456\n¥1.00')),/敏感内容/)
-const overlap='全部账单\n云杉咖啡 -13.50\n2026年12月25日 09:14\n松木超市 -5.25\n2026年12月24日 13:10'
+const overlap='全部账单\n云杉咖啡 -13.50\n2026年12月25日 09:13\n松木超市 -5.25\n2026年12月24日 13:10'
 await openDraft(overlap);await read('请先选择微信或支付宝')
 assert(await p.locator('[data-act=addlist]').isDisabled())
 await p.selectOption('#lsource','微信');await read('已选 1 笔');await read('可能重复');await overflow()

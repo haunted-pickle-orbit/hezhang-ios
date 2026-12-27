@@ -1,6 +1,6 @@
 const {test}=require('node:test')
 const assert=require('node:assert/strict')
-for(const f of ['ledger','schema','receipt','billlist','quick','wxdetail','wxcards','capture'])require('../src/'+f+'.js')
+for(const f of ['ledger','schema','receipt','billlist','quick','wxdetail','wxcards','alicards','matching','capture'])require('../src/'+f+'.js')
 const now=new Date(2026,2,8,13,20,0),book={...BookSchema.fresh(),quickLimit:5000}
 const order='4200000000202603080000000001'
 const barcode='3200000000000000000000000000'
@@ -74,4 +74,16 @@ test('支持将多卡片和单笔详情交叉核对，金额不同不受影响',
  const index=Capture.index(x.book.rows)
  assert.equal(index.find(r.draft.rows[1]).id,x.row.id)
  assert.equal(index.find(r.draft.rows[0]),undefined)
+})
+
+test('微信详情带优惠和明确实付时仅生成待核对草稿，不把优惠当消费',()=>{
+ const t=text.replace('当前状态 支付成功','当前状态 支付成功\n订单金额 ¥4.00\n已优惠 ¥0.20\n实付金额 ¥3.80')
+ const x=decide(t)
+ assert.equal(x.status,'pending')
+ assert.equal(x.draft.cents,380)
+ assert.equal(x.draft.order,order)
+ assert.equal(x.draft.merchant,'样例餐厅粥铺')
+ assert.equal(decide(text.replace('支付成功','交易成功')).status,'pending')
+ assert.throws(()=>decide(t+'\n¥2.00'),/金额/)
+ assert.throws(()=>decide(t.replace('-4.00','').replace('实付金额 ¥3.80','')),/金额/)
 })

@@ -16,7 +16,7 @@ async function nativeHome(){
   const latest=rs=>rs.reduce((s,r)=>s>r.date?s:r.date,'').slice(0,7)
   const book=()=>saved||BookSchema.fresh()
   const save=next=>storeBook(JSON.stringify(next))
-  const pending=()=>drafts.filter(d=>!(book().seen||[]).includes(d.uid))
+  const pending=()=>Intake.outstanding(book(),drafts)
   let month=latest(book().rows)||now().slice(0,7),note=''
   async function ask(title,message,actions=['知道了'],cancel=true){
     const a=new Alert()

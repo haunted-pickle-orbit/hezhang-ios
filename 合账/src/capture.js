@@ -2,27 +2,9 @@
 ;(() => {
   'use strict'
   const uid=()=>Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)
-  const day=t=>t.date.slice(0,10)
-  const group=r=>r.source+'|'+r.kind+'|'+r.cents
-
-  // 无分秒的列表记录按当天核对。配对时只返回疑似重叠，不擅自合并两笔消费。
   function index(rows){
-    const buckets=new Map(), ids=new Map()
-    function add(r){
-      if(r.id)ids.set(r.id,r)
-      const k=group(r)
-      if(!buckets.has(k))buckets.set(k,[])
-      buckets.get(k).push(r)
-    }
-    function find(r){
-      if(r.id && ids.has(r.id))return ids.get(r.id)
-      return (buckets.get(group(r))||[]).find(t=>(
-        ((r.date.endsWith(' 00:00:00')||t.date.endsWith(' 00:00:00'))&&day(t)===day(r))
-        || Quick.conflict([t],r)!==''
-      ))
-    }
-    rows.forEach(add)
-    return {add,find}
+    const idx=Matching.index(rows)
+    return {add:idx.add,match:idx.match,find:r=>idx.match(r).hit||undefined}
   }
   function one(book,d){
     const {source,kind,merchant,cents,date,order}=d
@@ -45,12 +27,14 @@
     if(/验证码|支付密码|动态口令|银行卡号|身份证号|安全码|一次性密码|短信校验码|(?:^|\D)OTP(?:\D|$)|CVV|CVC|(?:银行卡|储蓄卡|借记卡|信用卡|卡号)[:(]*[\d-]{12,}/i.test(compact))
       throw Error('请移除敏感内容，仅截取付款页。')
     // 先按页面结构分流。单笔的交易单号与底部条码不经过列表的长号码检查。
+    const ali=AliCards.parse(s,now)
+    if(ali)return {draft:ali,eligible:false,reason:ali.reason}
     const detail=WxDetail.capture(s,now)
     if(detail)return detail
     const cards=WxCards.parse(s,now)
     if(cards)return {draft:cards,eligible:false,reason:cards.reason}
     let list
-    try{list=BillList.parse(s,now)}catch(err){
+    try{if(!BillList.isDetail?.(s))list=BillList.parse(s,now)}catch(err){
       if(/全部交易|账单列表|全部账单|本月收入|本月支出|收支统计/.test(s))throw err
     }
     if(list)return {draft:{...list,type:'list'},eligible:false,reason:'账单列表需要核对。'}
@@ -64,7 +48,10 @@
     const hold=why=>({status:'pending',draft:{...draft,reason:why,uid:'draft-'+uid()}})
     if(draft.type==='list')return hold(reason)
     const row=one(book,draft)
-    const match=index(book.rows).find(row)
+    row.timePrecision=/\d{1,2}[月/-]\d{1,2}日?\s+\d{1,2}:\d\d/.test(text)?'second':'estimated'
+    const info=Matching.index(book.rows).match(row)
+    if(info.state==='duplicate')return {status:'duplicate'}
+    const match=info.hit
     if(match&&match.id===row.id){
       if(match.cents===row.cents&&match.kind===row.kind)return {status:'duplicate'}
       return hold('订单号已存在，但金额或收支方向不同，请对照原单。')

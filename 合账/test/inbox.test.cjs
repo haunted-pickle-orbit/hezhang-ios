@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-for (const f of ['ledger', 'schema', 'receipt', 'billlist', 'quick', 'wxdetail','wxcards','capture', 'inbox']) require('../src/' + f + '.js')
+for (const f of ['ledger', 'schema', 'receipt', 'billlist', 'quick', 'wxdetail','wxcards','alicards','matching','capture', 'inbox']) require('../src/' + f + '.js')
 const now = new Date(2026, 11, 27, 19, 15)
 const book = BookSchema.fresh()
 const draft = { uid: 'draft-a', reason: '直接入账未开启。', merchant: '云杉咖啡', kind: 'expense',
@@ -38,8 +38,9 @@ test('列表和已确认记录不参与，旧版或字段不全都留下逐笔�
 
 test('同组疑似重复两侧都不选，不受顺序影响，同单号异额或异向均拦截', () => {
   const peer = { ...draft, order: '999001', uid: 'draft-2', date: '2026-12-27 12:15:00' }
-  assert.deepEqual(states([peer, draft, other]), ['possible', 'possible', 'ready'])
-  assert.deepEqual(states([draft, peer]), ['possible', 'possible'])
+  assert.deepEqual(states([peer, draft, other]), ['ready', 'ready', 'ready'], '交易号不同独立入账')
+  assert.deepEqual(states([draft, peer]), ['ready', 'ready'])
+  assert.deepEqual(states([draft, {...peer,order:''}]), ['possible', 'possible'])
   assert.deepEqual(states([draft, { ...peer, date: '2026-12-27 12:15:01' }]), ['ready', 'ready'])
   assert.deepEqual(states([draft, { ...peer, order: draft.order, date: '2026-12-27 13:30:00' }]), ['possible', 'possible'])
   for (const p of [{ kind: 'income' }, { cents: 1500 }])

@@ -1,6 +1,6 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-for (const f of ['ledger', 'schema', 'receipt', 'billlist', 'quick', 'wxdetail', 'wxcards', 'capture', 'photos'])
+for (const f of ['ledger', 'schema', 'receipt', 'billlist', 'quick', 'wxdetail', 'wxcards', 'alicards','matching','capture', 'photos'])
   require('../src/' + f + '.js')
 const now = new Date(2026, 0, 3, 17, 35, 42)
 const parse = s => PhotoBatch.parse(s, now)

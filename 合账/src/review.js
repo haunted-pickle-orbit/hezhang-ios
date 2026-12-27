@@ -2,11 +2,11 @@
 function quickSetup(){
   const enabled=book.quickLimit>0
   const allowed=window.onPhone&&!demo
-  const controls=allowed?'<label class="switchline"><span><b>小额支出直接入账</b><small>关闭时，识别成功后都先存草稿</small></span><input id="qenable" type="checkbox" role="switch" '+(enabled?'checked':'')+'></label>'+
+  const controls=allowed?'<label class="switchline"><span><b>小额支出直接入账</b><small>用于未标交易时间的即时付款页</small></span><input id="qenable" type="checkbox" role="switch" '+(enabled?'checked':'')+'></label>'+
     '<label id="qlabel" '+(enabled?'':'hidden')+'>单笔上限（元）<input id="qlimit" inputmode="decimal" maxlength="8" value="'+(enabled?book.quickLimit/100:50)+'"></label>':
     '<p class="banner">'+(demo?'正在演示，请先退出演示。':'这是电脑预览。')+' 在 iPhone 合账里打开此页，可以设置直接入账的金额上限。</p>'
   sheet('操作按钮记账',controls+
-    '<p class="subhint">在支付完成页长按操作按钮。只有当天信息完整的普通消费可以直接入账。</p>'+
+    '<p class="subhint">在支付完成页长按操作按钮。已设上限也适用于操作按钮识别的账单，超额将待核对。</p>'+
     '<div id="qwarn"></div>'+btn(allowed?'savequick':'close',allowed?'保存设置':'知道了','primary full'))
   if(allowed)by('qenable').onchange=()=>by('qlabel').hidden=!by('qenable').checked
 }
@@ -70,7 +70,7 @@ function paintList(){
     const hit=index.find(r)
     index.add(r)
     const when=cards&&r.needsDate?r.date.slice(0,10)+' · 仅日期':r.date.slice(0,16)
-    const funding=cards&&r.funding?' · '+e(r.funding):''
+    const funding=r.funding?' · '+e(r.funding):''
     return '<div class="checkrow"><div class="row"><input type="checkbox" aria-label="选择第 '+(i+1)+' 笔" class="include" '+(hit?'data-hit="1" ':'')+'value="'+i+'" '+(hit||excluded.has(i)?'':'checked')+'>'+
       '<button type="button" class="row grow expand" data-act="editline" data-val="'+i+'"><span class="grow"><b>'+e(r.merchant)+'</b><small>'+e(when)+' · '+names[r.kind]+funding+'</small></span><b>'+money(r.cents)+'</b>'+icon('ChevronDown')+'</button></div>'+
       (hit?'<p class="maybe">可能重复，已取消勾选　'+e(hit.merchant)+' · '+e(hit.date.slice(5,cards&&hit.date.endsWith(' 00:00:00')?10:16))+'</p>':'')+'<div id="ledit'+i+'" hidden></div></div>'
@@ -93,7 +93,7 @@ function editLine(i){
   div.innerHTML='<label>商户<input id="lname" maxlength="100" value="'+e(r.merchant)+'"></label>'+
     '<div class="compact"><label>金额（元）<input id="lmoney" inputmode="decimal" value="'+(r.cents/100).toFixed(2)+'"></label>'+
     '<label>类型<select id="lkind">'+opts(Object.entries(names),r.kind)+'</select></label></div>'+
-    (listDraft.cards?fundingField('lfund',r.funding):'')+
+    fundingField('lfund',r.funding)+
     (listDraft.cards&&r.needsDate?'<label>实际交易日期<input id="ldate" type="date" value="'+e(r.date.slice(0,10))+'"></label>':
       '<label>交易时间<input id="ldate" type="datetime-local" step="1" value="'+e(r.date.replace(' ','T'))+'"></label>')+
     '<div id="lwarn"></div><div class="actions">'+btn('cancelLine','取消','secondary',i)+btn('saveLine','完成修改','primary',i)+'</div>'
@@ -111,7 +111,7 @@ function finishLine(i,saveLine){
       by('lwarn').innerHTML='<p class="banner warn">请填写有效的商户、金额和时间。</p>';return
     }
     Object.assign(listDraft.rows[i],{merchant:name,cents:Math.round(+amount*100),date,kind:by('lkind').value})
-    if(listDraft.cards)listDraft.rows[i].funding=by('lfund').value
+    listDraft.rows[i].funding=by('lfund').value
   }
   const checked=[...panel.querySelectorAll('.include')].map(n=>n.checked)
   by('lsource').disabled=false
@@ -152,7 +152,8 @@ async function addList(){
   const batch=uid()
   const added=rows.map(r=>({id:'list:'+uid(),source:listDraft.source,merchant:r.merchant,kind:r.kind,cents:r.cents,date:r.date,
     category:r.kind==='expense'?BookSchema.category(book,r.merchant):r.kind==='income'?'收入':classify(r.merchant),
-    ...(listDraft.cards&&r.funding?{funding:r.funding}:{}),
+    ...(r.funding?{funding:r.funding}:{}),
+    ...(r.timePrecision?{timePrecision:r.timePrecision}:{}),
     note:listDraft.cards?'微信支付卡片'+(r.needsDate?' · 仅日期':''):'账单列表识别',batch,via:'list'}))
   const h={id:batch,source:listDraft.source+'列表',date:today(),n:added.length}
   const next={...book,rows:book.rows.concat(added),history:[h,...book.history]}

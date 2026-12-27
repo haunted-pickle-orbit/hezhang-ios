@@ -15,9 +15,10 @@
   const validOrder = s => typeof s === 'string' && /^[a-zA-Z0-9_-]{6,64}$/.test(s) &&
     /\d/.test(s) && !/^1[3-9]\d{9}$/.test(s)
   const validDate = s => typeof s === 'string' && /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(s) && BookSchema.validDate(s)
-  // 旧版运行结果弹窗可能挡住账单页标题。仅移除开头完整匹配的这两条提示及其按钮。
+  // 旧版运行结果弹窗可能挡住账单页标题。仅移除开头完整匹配的提示及其按钮。
   const oldAlert = new RegExp('^(?:\\d{1,2}:\\d\\d[ \\t]*e[ \\t]*!{1,2}[ \\t]*\\d{1,3}[ \\t]*\\n\\s*)?(?:' + [
     '未记账。文字中含有敏感信息，请仅截取账单列表。',
+    '未记账。检测到单笔详情，请切换到多笔账单列表。',
     '未记账。没有识别到人民币金额。请打开一笔交易的付款成功页或账单详情页，再提取文字。'
   ].map(message => message.normalize('NFKC').split('').join('\\s*')).join('|') + ')\\s*取消\\s*完成[ \\t]*\\n')
 
@@ -64,7 +65,7 @@
     return s
   }
 
-  function parse(text, now = new Date()) {
+  function parse(text, now = new Date(), meta = null) {
     const s = normalize(text)
     const base = new Date(now.getFullYear(), now.getMonth(), now.getDate())
     const relative = new Set()
@@ -78,7 +79,8 @@
     let draft
     try {
       // Receipt 对无日期的即时付款默认取当前时间。相册入口只允许用日历日期占位。
-      draft = Capture.recognize(input, base).draft
+      const originalCards = AliCards.parse(s, base)
+      draft = originalCards || Capture.recognize(input, base).draft
     } catch (err) {
       const message = String(err.message || '')
       if (/敏感|密码|验证/.test(message)) throw Error(sensitive)
@@ -114,14 +116,44 @@
       }
       if (!validDate(date)) throw Error('请核对交易日期。')
       const order = orderOf(r, input)
+      // 相册里相对日期的基准是截图日，操作按钮的基准是当前日。
+      let offset = r.relativeDays
+      if (offset == null && relative.has(date.slice(0, 10))) {
+        offset = (Date.parse(day(base)) - Date.parse(date.slice(0, 10))) / 86400000
+      }
+      if (meta) {
+        const info = evidence(draft, r, input)
+        meta.push({ ...info, ...(offset != null ? { relativeDays: offset } : {}) })
+      }
       return {
         source: sourceOf(r.source), merchant: merchantOf(r.merchant), cents: r.cents, kind: r.kind,
-        date, needsDate: needsDate || relative.has(date.slice(0, 10)), order,
+        date, needsDate: needsDate || offset != null, order,
         ...(Ledger.fundings.includes(r.funding) ? { funding: r.funding } : {})
       }
     })
     if (!rows.length) throw Error(invalid)
     return { rows, skipped: draft.skipped || 0 }
+  }
+
+  // 不保存图像、识别原文或卡号。仅带出影响是否可以免核对的证据。
+  function evidence(draft, r, input) {
+    const time = (r.date || '').slice(11)
+    const hasSeconds = time && input.includes(time)
+    const timePrecision = r.needsDate ? 'unknown' : time === '00:00:00' && !hasSeconds ? 'day' :
+      hasSeconds ? 'second' : 'minute'
+    const body = input.replace(/\s/g, '')
+    const card = !!(draft.cards || draft.aliCards)
+    const list = draft.type === 'list'
+    const cardOrList = card || list
+    const unsafe = /待付|支付中|待确认|失败|交易关闭|未成功|已取消|退款中|已退款|已退还|已退全款|撤销|转账|转帐|充值|提现|理财|还款|分期|代付|合并支付|组合支付/.test(cardOrList ? (r.merchant || '') + (r.funding || '') : body) ||
+      /汇率|外币|美元|港币|港元|欧元|日元|境外|跨境|[€$£₩]|USD|HKD|JPY|EUR/i.test(body)
+    const signed = /(?:^|[^\d])[-−﹣–—]\s*¥?\s*\d+(?:[,.]\d+)*|支出[:¥\s]*\d/.test(input)
+    const promo = /原价|订单金额|应付|立减|折扣|优惠金额|减免|手续费/.test(body)
+    const paid = /(?:实付|实际支付|实际付款)(?:金额)?[:¥]*\d/.test(body)
+    const success = /支付成功|付款成功|交易成功|已支付/.test(body)
+    const evidence = card ? !!r.funding : list ? !r.unsigned :
+      success && (!promo || paid && !draft.wxDetail) && (signed || paid || /(?:付款金额|支付金额)[:¥]*\d/.test(body) || /付款成功|支付成功/.test(body) && /[¥元]/.test(body))
+    return { timePrecision, confident: !!(evidence && !unsafe && r.kind === 'expense') }
   }
 
   function materialize(row, batch, id, book) {
@@ -136,8 +168,10 @@
       id: key, batch, via: 'list', source, merchant, kind, cents, date,
       category: kind === 'expense' ? BookSchema.category(book, merchant) : kind === 'income' ? '收入' : Ledger.classify(merchant),
       note: '相册识别' + (date.endsWith(' 00:00:00') ? ' · 仅日期' : ''),
+      ...(['minute','second','day','estimated','unknown'].includes(row.timePrecision) ? {timePrecision:row.timePrecision} : {}),
+      ...(typeof row.photoKey==='string' && /^[a-f0-9]{64}-\d{1,4}$/.test(row.photoKey) ? {photoKey:row.photoKey} : {}),
       ...(Ledger.fundings.includes(funding) ? { funding } : {})
     }
   }
-  globalThis.PhotoBatch = Object.freeze({ parse, materialize })
+  globalThis.PhotoBatch = Object.freeze({ parse, materialize, evidence })
 })()

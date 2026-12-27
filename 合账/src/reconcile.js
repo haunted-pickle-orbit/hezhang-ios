@@ -4,7 +4,7 @@
   const manual = r => !r.batch || r.via==='list' || r.via==='inbox'
   function plan(book,parsed){
     const existing=new Map(book.rows.map(r=>[r.id,r]))
-    const singles=Capture.index(book.rows.filter(manual))
+    const singles=Capture.index(book.rows.filter(manual)),matched=new Set()
     const summaries=[],rows=[],fuzzy=[],conflicts=[],pairs=[],funds=new Map()
     let invalid=0,duplicates=0,skipped=0
     for(const p of parsed){
@@ -17,6 +17,7 @@
           if(prev.source!==r.source||prev.cents!==r.cents||prev.kind!==r.kind)conflicts.push({before:prev,after:r})
           else{
             duplicates++
+            matched.add(prev.id)
             const funding=Ledger.fundingUpgrade(funds.get(prev.id)||prev.funding,r.funding)
             if(funding)funds.set(prev.id,funding)
           }
@@ -24,8 +25,14 @@
         }
         existing.set(r.id,r)
         const item=r.kind==='expense'?{...r,category:BookSchema.category(book,r.merchant,r.category)}:r
-        const hit=singles.find(item)
-        if(hit){fuzzy.push(item);pairs.push(hit)}
+        const {hit,state}=singles.match(item)
+        if(state==='duplicate'&&!matched.has(hit.id)){
+          matched.add(hit.id)
+          duplicates++
+          const funding=Ledger.fundingUpgrade(funds.get(hit.id)||hit.funding,item.funding)
+          if(funding)funds.set(hit.id,funding)
+        }
+        else if(hit){fuzzy.push(item);pairs.push(hit)}
         else rows.push(item)
       }
     }

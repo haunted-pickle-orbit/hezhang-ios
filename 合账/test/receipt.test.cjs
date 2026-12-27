@@ -1,5 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
+require('../src/ledger.js')
 require('../src/receipt.js')
 
 const now = new Date(2026, 0, 9, 7, 1, 2)
@@ -10,7 +11,7 @@ test('微信支付详情，忽略优惠和商户订单号码，交易单号按�
     '支付时间', '2025年12月31日 10：34：55', '支付方式', '零钱', '优惠', '¥0.50',
     '商户单号 9876543210', '交易单号', '000000001234567890123456789012')
   assert.deepEqual(result, { source: '微信', merchant: '校园咖啡', date: '2025-12-31 10:34:55',
-    cents: 1230, kind: 'expense', order: '000000001234567890123456789012' })
+    cents: 1230, kind: 'expense', order: '000000001234567890123456789012', funding:'零钱' })
 })
 
 test('支付宝实付优先，创建时间早于支付时间，金额和时间可以折行', () => {
@@ -66,4 +67,26 @@ test('拒绝验证码、失败、等待支付、异常日期与无效金额', ()
     assert.throws(() => read(amount), /金额|文字/)
   assert.throws(() => read('支付成功', '¥18', '支付时间：2026年2月30日 11:20'), /时间/)
   assert.throws(() => read('微信支付', '-12.00', '已退款'), /退款/)
+})
+
+test('支付宝单笔详情返回导航与付款方式并存，识别紧贴店名的实付和折行时间',()=>{
+  const record=read('支 付 宝','全部账单','账单详情','小桥书店-12.30','交易成功','付 款 方 式 工商银行信用卡(0000)',
+    '付款时间 2025年12月25日','16:20:05','商家订单号 OTHER9999','支付宝交易号 T20251225001')
+  assert.deepEqual(record,{source:'支付宝',kind:'expense',merchant:'小桥书店',date:'2025-12-25 16:20:05',
+    cents:1230,funding:'工商银行信用卡',order:'T20251225001'})
+  const compact=read('支付宝','全部账单','小桥书店 -12.30','交易成功','付款方式：花呗','付款时间 2025-12-2516:20:05')
+  assert.equal(compact.date,record.date)
+  assert.equal(compact.funding,'花呗')
+})
+
+test('交易成功、原价和折行优惠并存时优先明确的实付，拒绝仅有优惠的画面',()=>{
+  const r=read('支付宝','支付成功','小桥书店','-20.00','订单金额：20.00','商家优惠','¥','2.50','实际付款 17.50元','支付方式 余额宝')
+  assert.equal(r.merchant,'小桥书店')
+  assert.equal(r.cents,1750)
+  assert.equal(r.funding,'余额宝')
+  for (const t of ['已为您优惠','商家优惠','订单金额','优惠金额']) {
+    assert.throws(()=>read('支付宝','支付成功',t,'¥','2.50'),/金额/)
+  }
+  for(const value of ['未付款','已撤销','验证码','银行卡号','信用卡 0000 0000 0000 0000'])
+    assert.throws(()=>read('支付宝','付款成功','星光书店-15.20',value),/未完成|敏感/)
 })

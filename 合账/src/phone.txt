@@ -48,49 +48,55 @@ async function launch(){
     if(length>remaining)throw Error('文件过大，请分批导入。')
     return {name:fm.fileName(f,true),body,length}
   }
+  const drafts=[]
+  let invalidDrafts=0
   if(typeof input==='string' && input!=='选择账单' && (input.trim()||config.runsWithSiri)){
     let msg
     try{
-      const result=Capture.decide(saved||BookSchema.fresh(),input)
+      const book=saved||BookSchema.fresh()
+      const result=Intake.shortcut(book,input)
       const amount=c=>'¥'+(c/100).toFixed(2)
-      if(result.status==='duplicate')msg='相同订单已记录，本次未重复入账。'
+      const where='打开合账 →「待核对」'
+      let queued=0,heldBefore=0
+      const d=result.draft
+      if(d){
+        reloadDrafts()
+        const pending=Intake.outstanding(book,drafts)
+        const peers=pending.flatMap(p=>p.rows||[p])
+        const queuedIndex=Matching.index(peers)
+        // 同一屏再次运行时，只追加还没有出现过的候选。
+        const keep=(d.rows||[d]).filter(r=>{
+          if(queuedIndex.match(r).state==='duplicate')return false
+          if(!(d.cards||d.aliCards||d.wxDetail))return true
+          return !peers.some(t=>['source','kind','merchant','date','cents','order','funding'].every(k=>(t[k]||'')===(r[k]||'')))
+        })
+        queued=keep.length;heldBefore=(d.rows||[d]).length-queued
+        if(queued){
+          const dest=path(d.uid+'.json')
+          const data=JSON.stringify(d.rows?{...d,rows:keep}:d)
+          fm.writeString(dest,data)
+          if(fm.readString(dest)!==data)throw Error('未能保存草稿，请检查可用空间。')
+        }
+      }
+      if(result.status==='duplicate')msg='已跳过重复账单，没有再次入账。'
       else if(result.status==='saved'){
         persist(JSON.stringify(result.book))
         msg=result.row.source+'支出 '+amount(result.row.cents)+' 已记入合账。'
-      }else{
-        const d=result.draft
-        if(d.cards||d.wxDetail){
-          // 同一张无日期卡片可能代表另一笔付款，保留原始待核对项并提示用户。
-          const signature=item=>JSON.stringify((item.rows||[item]).map(r=>[r.merchant,r.cents,r.date,r.order,r.funding]))
-          const same=fm.listContents(root).filter(x=>/^draft-[a-z0-9-]+\.json$/.test(x)).some(x=>{
-            try{
-              const t=JSON.parse(fm.readString(path(x)))
-              return !(saved?.seen||[]).includes(t.uid)&&x===t.uid+'.json'&&
-                !!d.cards===!!t.cards&&!!d.wxDetail===!!t.wxDetail&&signature(t)===signature(d)
-            }catch{return false}
-          })
-          if(same){
-            Script.setShortcutOutput('相同信息已在「待核对」，没有重复添加。若是同额的另一笔，请打开该笔详情再按。')
-            return
-          }
-        }
-        const dest=path(d.uid+'.json')
-        const data=JSON.stringify(d)
-        fm.writeString(dest,data)
-        if(fm.readString(dest)!==data)throw Error('未能保存草稿，请检查可用空间。')
-        const where='打开合账 →「待核对」'
-        if(d.cards){
-          msg='已识别 '+d.rows.length+' 笔微信付款（'+d.rows.slice(0,5).map(r=>amount(r.cents)).join('、')+
-            (d.rows.length>5?'…':'')+'）。尚未入账。'+where+'确认日期和重复项。'+(d.skipped?'另有不完整的片段未采用。':'')
-        }else if(d.type==='list')msg='已识别 '+d.rows.length+' 笔，尚未入账。'+where+'检查。'
-        else msg='已识别 '+amount(d.cents)+'，尚未入账。'+d.reason+where+'确认。'
-      }
+      }else if(result.status==='batch'&&(result.added||result.duplicate||!queued)){
+        if(result.added)persist(JSON.stringify(result.book))
+        msg=['已识别 '+result.n+' 笔',result.added?'已入账 '+result.added+' 笔，共 '+amount(result.sum):'',
+          result.duplicate?'跳过重复 '+result.duplicate+' 笔':'',queued?'待核对 '+queued+' 笔':'',
+          heldBefore?'已有 '+heldBefore+' 笔待核对，没有重复添加':'',result.skipped?'未能识别 '+result.skipped+' 处':''].filter(Boolean).join(' · ')
+      }else if(!queued)msg='相同信息已在「待核对」，没有重复添加。'
+      else if(d.cards){
+        msg='已识别 '+queued+' 笔微信付款（'+d.rows.slice(0,5).map(r=>amount(r.cents)).join('、')+
+          (d.rows.length>5?'…':'')+'）。尚未入账。'+where+'确认日期和重复项。'+(d.skipped?'另有不完整的片段未采用。':'')
+      }else if(d.type==='list')msg='已识别 '+queued+' 笔，尚未入账。'+where+'检查。'
+      else msg='已识别 '+amount(d.cents)+'，尚未入账。'+d.reason+where+'确认。'
     }catch(err){msg='未记账。'+err.message}
     Script.setShortcutOutput(msg)
     return
   }
-  const drafts=[]
-  let invalidDrafts=0
   function reloadDrafts(){
     drafts.length=0
     invalidDrafts=0

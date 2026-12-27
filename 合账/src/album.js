@@ -1,4 +1,4 @@
-// 本次选择只保留在内存，账本仅写入核对后的结构化字段。
+// 本次选择只保留在内存，账本仅写入结构化字段。
 let albumSession, previewURL
 const visibleAlbum=s=>s===albumSession&&panel.open
 function clearPreview(){
@@ -65,9 +65,15 @@ async function prepareEngine(mode,file){
       try{
         const text=await LocalOCR.read(s.files[i],stopped)
         if(stopped())return
-        const result=PhotoBatch.parse(text,now)
+        const meta=[],file=s.files[i]
+        const base=new Date(file.lastModified||now)
+        if(!Number.isFinite(+base)||base.getFullYear()<2000||+base>+now)base.setTime(+now)
+        const result=PhotoBatch.parse(text,base,meta)
         s.skipped+=result.skipped
-        for(const row of result.rows)s.rows.push({...row,pic:i})
+        // 只存指纹和序号。相对日期已被手工修正时也不会再问一次。
+        const key=file.size<=20*1024*1024?sha256(new Uint8Array(await file.arrayBuffer())):''
+        result.rows.forEach((row,j)=>s.rows.push({...row,...meta[j],pic:i,
+          photoKey:key?key+'-'+j:'',baseDate:[base.getFullYear(),two(base.getMonth()+1),two(base.getDate())].join('-')}))
       }catch{s.bad.push(i+1)}
       progress(i+1,s.files.length)
     }
@@ -77,59 +83,126 @@ async function prepareEngine(mode,file){
       s.files=[]
       return
     }
-    showPhotos()
+    await routePhotos(s)
   }finally{s.busy=false}
 }
-function allPending(){
-  if(demo||!pending.length)return
-  const rows=pending.flatMap((d,pic)=>(d.rows||[d]).map(r=>({
+function allPending(group){
+  if(demo||!group.length)return
+  const rows=group.flatMap((d,pic)=>(d.rows||[d]).map(r=>({
     ...r,source:r.source||d.source||'',date:r.date||today()+' 00:00:00',needsDate:r.needsDate||!r.date,
     kind:r.kind||'expense',pic,parent:d.uid
   })))
-  albumSession={files:[],rows,bad:[],skipped:pending.reduce((n,d)=>n+(d.skipped||0),0),drafts:true}
+  albumSession={files:[],rows,bad:[],group,skipped:group.reduce((n,d)=>n+(d.skipped||0),0),drafts:true}
+  showPhotos()
+}
+function feedback(s){
+  return [s.added?'已入账 '+s.added+' 笔 · '+cash(s.sum):'',
+    s.duplicates?'已跳过 '+s.duplicates+' 笔重复':'',
+    s.bad.length?'第 '+s.bad.join('、')+' 张未识别':'',
+    s.skipped?s.skipped+' 行不完整':''].filter(Boolean)
+}
+function donePhotos(s){
+  const lines=feedback(s)
+  s.files=[]
+  if(s.added){screen='list';render();window.scrollTo(0,0)}
+  sheet('导入结果','<div class="pack">'+icon('Check')+lines.map(t=>'<b>'+e(t)+'</b>').join('')+'</div>'+
+    btn('close','完成','primary full'))
+}
+async function routePhotos(s){
+  const options=Intake.check(book,s.rows)
+  const auto=[],review=[]
+  s.duplicates=0
+  for(const r of s.rows){
+    const d=options.get(r)
+    if(d.state==='duplicate'){s.duplicates++;continue}
+    if(d.auto){
+      try{PhotoBatch.materialize(r,'check',uid(),book);auto.push(r);continue}catch{}
+    }
+    if(d.distinctLine)r.distinctLine=true
+    review.push(r)
+  }
+  if(auto.length){
+    const next=Intake.batch(book,auto,'相册截图')
+    saving=true
+    try{
+      await write(next)
+      book=next
+      pending=Intake.outstanding(book,allDrafts)
+      month=months(auto)[0];reset()
+      s.added=auto.length;s.sum=totals(auto).net
+      render()
+    }finally{saving=false}
+    if(!visibleAlbum(s))return
+  }
+  s.rows=review
+  if(!review.length)return donePhotos(s)
   showPhotos()
 }
 function photoCheck(){
-  const index=Capture.index(book.rows)
-  // 有交易时间和订单号的详情优先，避免同笔支付的卡片排在详情前。
-  const priority=r=>(r.needsDate?4:0)+(r.order?0:2)+(r.date.endsWith(' 00:00:00')?1:0)
-  for(const r of albumSession.rows.slice().sort((a,b)=>priority(a)-priority(b))){
-    const was=r.state
+  const s=albumSession,decisions=Intake.check(book,s.rows)
+  for(const r of s.rows){
+    const was=r.state,result=decisions.get(r)
+    if(result.distinctLine)r.distinctLine=true
+    r.warning=''
     try{
-      const item=PhotoBatch.materialize(r,'check',r.key??=uid(),book)
-      const hit=index.find(item)
-      r.state=!hit?'ok':hit.id===item.id?'exact':'possible'
-      if(r.state!=='exact')index.add(item)
+      PhotoBatch.materialize(r,'check',r.key??=uid(),book)
+      r.state=({duplicate:'exact',conflict:'conflict',possible:'possible',new:'ok'})[result.state]
+      if(result.state==='possible'||result.state==='conflict'){
+        const hit=result.hit
+        const match=hit&&!masked?[hit.merchant,hit.date?.slice(0,19),cash(hit.cents)].filter(Boolean).join(' · '):''
+        r.warning=result.reason+(match?' 对照记录　'+match:'')
+      }
+      else if(r.reason&&!r.needsDate)r.warning=r.reason
+      else if(!s.drafts&&book.smartCapture!==false&&!r.needsDate)r.warning=result.reason
     }catch{r.state='incomplete'}
-    if(r.state==='exact'||r.state==='incomplete')r.checked=false
+    if(['exact','conflict','incomplete'].includes(r.state))r.checked=false
     else if(was!==r.state||r.checked===undefined)r.checked=r.state==='ok'
   }
+  const remaining=s.rows.filter(r=>r.state!=='exact')
+  s.duplicates=(s.duplicates||0)+s.rows.length-remaining.length
+  s.rows=remaining
+}
+function dateFields(rows){
+  const dates=new Map()
+  for(const r of rows)if(r.needsDate){
+    const key=r.baseDate||r.date.slice(0,10)
+    if(!dates.has(key))dates.set(key,[])
+    dates.get(key).push(r)
+  }
+  return Array.from(dates,([key,items],i)=>{
+    const label=items.some(r=>r.relativeDays!=null)?'截图日期':'交易日期'
+    const pics=[...new Set(items.map(r=>r.pic+1))]
+    const ids=pics.length<=3?'图 '+pics.join('、'):pics.length+' 张'
+    const id=i?'albumDate'+i:'albumDate'
+    return '<div class="dateBatch"><label>'+ids+' · '+label+'<input id="'+id+'" type="date" value="'+e(key)+'"></label>'+
+      btn('albumDay','应用日期','secondary',id+'|'+key)+'</div>'
+  }).join('')
 }
 function showPhotos(scroll=0){
   clearPreview()
-  const s=albumSession,rows=s.rows
+  const s=albumSession
   photoCheck()
-  const missing=rows.filter(r=>!r.source).length,uncertain=rows.filter(r=>r.needsDate&&r.state!=='exact')
-  const days=new Set(uncertain.map(r=>r.date.slice(0,10)))
-  const issues=[]
-  if(s.bad.length)issues.push('第 '+s.bad.join('、')+' 张未识别')
-  if(s.skipped)issues.push(s.skipped+' 行不完整')
-  const status={incomplete:'待补充',possible:'疑似重复',exact:'相同订单',ok:''}
+  const rows=s.rows
+  if(!rows.length)return donePhotos(s)
+  const missing=rows.filter(r=>!r.source).length
+  const issues=feedback(s)
+  const status={incomplete:'待补充',possible:'疑似重复',conflict:'订单信息冲突',ok:''}
   const list=rows.map((r,i)=>{
-    const locked=r.state==='exact'||r.state==='incomplete'
+    const locked=r.state==='conflict'||r.state==='incomplete'
     const meta=[s.drafts?'草稿 '+(r.pic+1):'图 '+(r.pic+1),r.source,r.funding,r.kind!=='expense'?names[r.kind]:''].filter(Boolean)
-    const date=r.date.slice(0,10)+(r.needsDate?' · 待核日期':r.date.endsWith(' 00:00:00')?'':r.date.slice(10,16))
+    const date=r.date.slice(0,10)+(r.date.endsWith(' 00:00:00')?'':r.date.slice(10,16))+(r.needsDate?' · 待核日期':'')
     return '<div class="photoRow"><input type="checkbox" class="photoPick" value="'+i+'" aria-label="选择第 '+(i+1)+' 笔" '+(locked?'disabled':'')+(r.checked?' checked':'')+'>'+
       btn('editphoto','<span class="row"><b class="grow">'+e(r.merchant||'补充商户')+'</b><strong>'+(r.kind==='expense'?'−':r.kind==='neutral'?'':'+')+cash(r.cents)+'</strong></span>'+
-        '<small>'+e(meta.join(' · '))+'</small><small>'+e(date)+(status[r.state]?' <span class="attention">'+status[r.state]+'</span>':'')+'</small>','photoDetail',i)+'</div>'
+        '<small>'+e(meta.join(' · '))+'</small><small>'+e(date)+(status[r.state]?' <span class="attention">'+status[r.state]+'</span>':'')+'</small>'+(r.warning?'<small class="attention">'+e(r.warning)+'</small>':''),'photoDetail',i)+'</div>'
   }).join('')
   sheet(s.drafts?'集中核对':'核对账单',
-    '<div class="photoTools"><b>'+(s.drafts?pending.length+' 份':s.files.length+' 张')+' · '+rows.length+' 笔</b>'+btn('photoAll','全选')+'</div>'+
-    (issues.length?'<p class="banner warn">'+e(issues.join('，'))+'</p>':'')+
+    '<div class="photoTools"><b>'+(s.drafts?s.group.length+' 份':s.files.length+' 张')+' · '+rows.length+' 笔</b>'+btn('photoAll','全选')+'</div>'+
+    (issues.length?'<p class="banner warn">'+e(issues.join('　'))+'</p>':'')+
     (missing?'<label>补全 '+missing+' 笔未知平台<select id="photoSource">'+opts([['','请选择'],...same(sourceList)],'')+'</select></label>':'')+
-    (uncertain.length?'<div class="dateBatch"><label>'+uncertain.length+' 笔待核日期<input id="albumDate" type="date" value="'+(days.size===1?e(uncertain[0].date.slice(0,10)):'')+'"></label>'+btn('albumDay',days.size===1?'应用日期':'逐笔确认日期','secondary')+'</div>':'')+
-    '<div id="photoRows">'+list+'</div><div class="checkbottom"><div id="photoSum" role="status"></div>'+btn('photoCommit','确认导入','primary full')+'</div>')
-  if(days.size>1)by('albumDate').oninput=()=>panel.querySelector('[data-act="albumDay"]').textContent=by('albumDate').value?'统一日期':'逐笔确认日期'
+    dateFields(rows)+
+    '<div id="photoRows">'+list+'</div>'+
+    (s.drafts&&s.group.length===1?btn('ignore','忽略这组记录','link danger',s.group[0].uid):'')+
+    '<div class="checkbottom"><div id="photoSum" role="status"></div>'+btn('photoCommit','确认导入','primary full')+'</div>')
   if(missing)by('photoSource').onchange=ev=>{
     if(!ev.target.value)return
     rows.filter(r=>!r.source).forEach(r=>r.source=ev.target.value)
@@ -142,15 +215,28 @@ function showPhotos(scroll=0){
   photoTotals()
   panel.scrollTop=scroll
 }
-function fixAlbumDate(){
-  const value=by('albumDate').value+' 00:00:00'
-  if(!BookSchema.validDate(value)){
-    const i=albumSession.rows.findIndex(r=>r.needsDate&&r.state!=='exact')
-    if(i>=0)return photoEditor(i)
-    return
+function fixAlbumDate(arg){
+  const [id,key]=arg.split('|'),base=by(id).value
+  const direct=canApplyAndSave()
+  if(!BookSchema.validDate(base+' 00:00:00'))return by(id).focus()
+  for(const r of albumSession.rows){
+    if(!r.needsDate||(r.baseDate||r.date.slice(0,10))!==key)continue
+    const actual=new Date(Date.parse(base+'T00:00:00Z')-(r.relativeDays||0)*86400000)
+    r.date=actual.toISOString().slice(0,10)+r.date.slice(10)
+    r.needsDate=false
+    if(r.timePrecision==='unknown')r.timePrecision='day'
   }
-  for(const r of albumSession.rows)if(r.needsDate&&r.state!=='exact'){r.date=value.slice(0,10)+r.date.slice(10);r.needsDate=false}
+  if(direct){
+    photoCheck()
+    const rows=albumSession.rows
+    if(rows.length&&[...Intake.check(book,rows).values()].every(d=>d.auto)&&rows.every(r=>r.state==='ok'&&r.checked))return savePhotos()
+  }
   showPhotos()
+}
+function canApplyAndSave(){
+  const s=albumSession
+  return !s.drafts&&book.smartCapture!==false&&panel.querySelectorAll('[data-act="albumDay"]').length===1&&
+    s.rows.every(r=>r.checked&&r.state==='ok'&&r.needsDate&&r.relativeDays!=null&&r.confident&&['minute','second'].includes(r.timePrecision))
 }
 function togglePhotos(){
   const rows=albumSession.rows,select=rows.some(r=>r.state==='ok'&&!r.checked)
@@ -165,6 +251,9 @@ function photoTotals(){
   all.disabled=!ready.length&&!chosen.length
   all.textContent=!ready.some(r=>!r.checked)&&chosen.length?'取消全选':'全选'
   const need=chosen.some(r=>r.needsDate)
+  const direct=canApplyAndSave()
+  for(const b of panel.querySelectorAll('[data-act="albumDay"]'))b.textContent=direct?'确认日期并导入':'应用日期'
+  add.hidden=direct
   add.disabled=!chosen.length||need
   add.textContent=need?'请先确认日期':'确认导入 '+chosen.length+' 笔'
   by('photoSum').textContent=chosen.length?'净支出 '+cash(t.net)+(t.income?'　收入 '+cash(t.income):''):rows.every(r=>r.state==='exact')?'已有相同订单':'尚未选择'
@@ -193,6 +282,8 @@ function finishPhoto(i,apply){
       cents:/^\d{1,10}(\.\d{1,2})?$/.test(amount)?Math.round(+amount*100):0,
       date:by('phDay').value+' '+(time.length===5?time+':00':time),needsDate:false,funding:by('phFund').value}
     if(r.source&&platform!==r.source)row.order=''
+    row.timePrecision=!by('phTime').value?'day':time.length===5?'minute':'second'
+    row.reason=''
     try{PhotoBatch.materialize(row,'check',uid(),book)}
     catch(err){by('phMsg').textContent=err.message;return}
     s.rows[i]=row
@@ -203,7 +294,7 @@ async function savePhotos(){
   const s=albumSession
   if(!visibleAlbum(s)||demo||saving)return
   const rows=s.rows.filter(r=>r.checked)
-  if(!rows.length||rows.some(r=>r.needsDate||['exact','incomplete'].includes(r.state)))return
+  if(!rows.length||rows.some(r=>r.needsDate||['exact','incomplete','conflict'].includes(r.state)))return
   const batch=uid()
   const added=rows.map(r=>{
     const item=PhotoBatch.materialize(r,batch,uid(),book)
@@ -215,7 +306,7 @@ async function savePhotos(){
   const old=pending
   if(s.drafts){
     // 只移走处理完的组。部分勾选时保留原草稿，已入账的行下次由查重排除。
-    const done=pending.filter(d=>s.rows.filter(r=>r.parent===d.uid).every(r=>r.checked||r.state==='exact')).map(d=>d.uid)
+    const done=s.group.filter(d=>s.rows.filter(r=>r.parent===d.uid).every(r=>r.checked||r.state==='exact')).map(d=>d.uid)
     next.seen=[...(book.seen||[]),...done]
     pending=pending.filter(d=>!done.includes(d.uid))
   }

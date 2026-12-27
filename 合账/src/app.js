@@ -16,7 +16,7 @@ const byDate=(x,y)=>y.date.slice(0,10).localeCompare(x.date.slice(0,10))||x.date
 const uid=()=>Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)
 const sourceList=['微信','支付宝']
 let book=fresh(), backup, demo=false, screen='list', month=nowMonth(), source='',query='',kind='',cat='',fund='',masked=false,limit=70
-let saving=false, timer, staged, rawDraft, pending=[], listDraft
+let saving=false, timer, staged, rawDraft, pending=[], allDrafts=[], listDraft
 const money=n=>(n<0?'-':'')+'¥'+(Math.abs(n)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})
 const cash=n=>masked?'••••':money(n)
 const btn=(action,text,cls='link',arg='')=>'<button type="button" data-act="'+action+'" data-val="'+e(arg)+'" class="'+cls+'">'+text+'</button>'
@@ -39,7 +39,7 @@ async function save(next,msg,s=screen,top=false){
   saving=true
   try{
     if(!demo)await write(next)
-    book=next;go(s,top);toast(msg)
+    book=next;if(!demo)pending=Intake.outstanding(book,allDrafts);go(s,top);toast(msg)
   } finally {saving=false}
 }
 /*DASHBOARD*/
@@ -122,7 +122,7 @@ function detail(i){
   const edit=(!r.batch||['list','inbox'].includes(r.via))&&!masked
   sheet(r.merchant,(oldMerchantError(r)?'<p class="banner warn">旧版可能把付款方式当成付款方。请对照原单检查商户和收支方向。'+(masked?'请先关闭隐藏金额，再来修改。':'')+'</p>':'')+
   line('金额',cash(r.cents))+line('平台',platform(r.source))+line('交易时间',r.date)+
-  line('来源',r.via==='quick'?'快捷指令 · 直接入账':r.via==='list'?(r.note.includes('相册')?'相册截图':'账单列表识别'):r.via==='inbox'?'快捷指令 · 集中核对':r.batch?'文件导入':'单笔记录')+(r.note&&r.via!=='quick'&&r.via!=='list'?'<p class="bodycopy" style="margin:12px 0">'+e(r.note)+'</p>':'')+
+  line('来源',r.via==='quick'?'快捷指令 · 直接入账':r.via==='list'?(r.note.includes('相册')?'相册截图':'账单列表识别'):r.via==='inbox'?r.note.includes('自动入账')?'快捷指令 · 自动入账':'快捷指令 · 集中核对':r.batch?'文件导入':'单笔记录')+(r.note&&r.via!=='quick'&&r.via!=='list'?'<p class="bodycopy" style="margin:12px 0">'+e(r.note)+'</p>':'')+
   (edit?'<label>商户或用途<input id="revisedname" maxlength="100" value="'+e(r.merchant)+'"></label><label>金额（元）<input inputmode="decimal" id="revisedcents" maxlength="13" value="'+(r.cents/100).toFixed(2)+'"></label>':'')+
   '<label>收支类型<select id="editkind">'+opts(Object.entries(names),r.kind)+'</select></label>'+
   '<label>分类<select id="editcat">'+opts(same(categories),r.category)+'</select></label>'+
@@ -216,8 +216,13 @@ async function commit(){
   staged=null
 }
 function options(){
-  sheet('设置',menu('quick','Phone','操作按钮记账')+
+  const smart=demo?'':'<label class="switchline"><span><b>智能入账</b><small>有明确交易时间的消费只核对疑点</small></span><input type="checkbox" role="switch" id="smartCapture" '+(book.smartCapture===false?'':'checked')+'></label>'
+  sheet('设置',smart+menu('quick','Phone','操作按钮记账')+
     (demo?menu('exit','LogOut','退出演示'):menu('backup','Download','导出备份')+menu('recover','FileUp','恢复备份')+menu('csv','Table2','导出 CSV')+menu('demo','List','演示账本')))
+  if(!demo)by('smartCapture').onchange=ev=>{
+    const on=ev.target.checked
+    save({...book,smartCapture:on},on?'已开启智能入账':'新账将先核对，重复记录仍会跳过').catch(error)
+  }
 }
 function exportCSV(){
   const quote=v=>{let s=String(v);if(/^\s*[=+@-]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"'}
@@ -243,7 +248,8 @@ async function checkBook(announce=false){
     if(!data){if(announce)toast('已是最新账本');return}
     if(panel.open||saving||demo||document.hidden){deferredRefresh=true;return}
     const state=JSON.parse(data),next=state.saved?validate(state.saved):fresh()
-    const nextPending=state.drafts.filter(d=>!(next.seen||[]).includes(d.uid))
+    allDrafts=state.drafts
+    const nextPending=Intake.outstanding(next,allDrafts)
     if(next.rows.length>book.rows.length&&month!==nowMonth()){month=months(next.rows)[0]||nowMonth();reset()}
     book=next;pending=nextPending;BookStore.adopt(state.revision)
     render()
@@ -292,8 +298,8 @@ async function act(a,v){
     case 'photoRetry':return by('album').click()
     case 'listAll':return selectAllLines()
     case 'draftAll':return selectDrafts()
-    case 'allpending':return allPending()
-    case 'albumDay':return fixAlbumDate()
+    case 'allpending':return allPending(pending)
+    case 'albumDay':return fixAlbumDate(v)
     case 'quick':return quickSetup()
     case 'savequick':return saveQuick()
     case 'commitInbox':return commitInbox()
@@ -302,7 +308,7 @@ async function act(a,v){
     case 'addlist':return addList()
     case 'submit':case 'force':return saveDraft(a==='force')
     case 'inbox':return inboxBox()
-    case 'openpending':return pending[+v].type==='list'?review(pending[+v]):draft(pending[+v],pending[+v].uid)
+    case 'openpending':return (pending[+v].aliCards||pending[+v].smartList)?allPending([pending[+v]]):pending[+v].type==='list'?review(pending[+v]):draft(pending[+v],pending[+v].uid)
     case 'ignore':{const next={...book,seen:[...(book.seen||[]),v]};if(!demo)await write(next);book=next;pending=pending.filter(d=>d.uid!==v);return go('list')}
     case 'update':case 'updateAgain':{
       const old=book.rows[+v]
@@ -338,7 +344,8 @@ panel.addEventListener('keydown',ev=>{if(ev.key==='Enter'&&ev.target.id==='needl
 window.startBook=(saved,inbox=[])=>{
   try{
     book=saved?validate(saved):fresh()
-    pending=inbox.filter(d=>!(book.seen||[]).includes(d.uid))
+    allDrafts=inbox
+    pending=Intake.outstanding(book,inbox)
     month=months(book.rows)[0]||nowMonth()
     render()
     return true

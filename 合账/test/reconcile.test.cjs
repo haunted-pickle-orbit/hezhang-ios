@@ -1,6 +1,6 @@
 const {test}=require('node:test')
 const assert=require('node:assert/strict')
-for(const f of ['ledger','schema','receipt','quick','billlist','wxdetail','wxcards','capture','reconcile'])require('../src/'+f+'.js')
+for(const f of ['ledger','schema','receipt','quick','billlist','wxdetail','wxcards','alicards','matching','capture','reconcile'])require('../src/'+f+'.js')
 const day='2026-12-27'
 const date=day+' 12:10:00'
 const base={id:'wx:t:20012345',date,merchant:'海风食堂',source:'微信',category:'餐饮',kind:'expense',cents:1350,note:''}
@@ -101,7 +101,11 @@ test('同单号金额或方向冲突逐笔列出，保留原单，其他正常�
 })
 test('手工、相册与集中核对的记录均参加交叉查重，疑似重复默认排除，可逐笔选入',()=>{
  for(const origin of [{},{via:'inbox',batch:'b'},{via:'list',batch:'c'}]){
-   const previous={...base,id:'local:test',...origin}
+   const same={...base,id:'local:test',...origin,timePrecision:'second'}
+   const exact=Reconcile.plan({...blank,rows:[same]},[wx(payment())])
+   assert.equal(exact.duplicates,1)
+   assert.equal(exact.fuzzy.length,0)
+   const previous={...same,timePrecision:'estimated'}
    const seed={...blank,rows:[previous]}
    const plan=Reconcile.plan(seed,[wx(payment()),ali()])
    assert.deepEqual(plan.fuzzy,[base])
